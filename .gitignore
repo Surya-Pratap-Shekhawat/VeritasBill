@@ -1,0 +1,23 @@
+# Secrets
+.env
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Runtime storage (uploaded bills)
+storage/
+
+# Frontend
+node_modules/
+.next/
+
+# OS
+.DS_Store

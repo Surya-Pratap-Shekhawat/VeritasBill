@@ -1,0 +1,118 @@
+name: veritas-bill
+
+# Full stack: docker compose up -d --build        -> http://localhost:3000
+# Local development (API/worker/web on the host):  docker compose up -d db redis
+#
+# Every host port is overridable (POSTGRES_PORT, REDIS_PORT, API_PORT, WEB_PORT), so the
+# stack can run beside a development setup that already holds the defaults.
+
+x-backend-env: &backend-env
+  POSTGRES_USER: ${POSTGRES_USER:-veritas}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-veritas_secret}
+  POSTGRES_DB: ${POSTGRES_DB:-veritas_db}
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-veritas}:${POSTGRES_PASSWORD:-veritas_secret}@db:5432/${POSTGRES_DB:-veritas_db}
+  REDIS_URL: redis://redis:6379/0
+  UPLOAD_DIR: /app/storage/uploads
+  DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-INR}
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  CORS_ORIGINS: http://localhost:${WEB_PORT:-3000}
+  # Empty key = deterministic extraction. A key enables Claude structuring only;
+  # prices, totals and verdicts always come from app/forensics/.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-haiku-4-5-20251001}
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-veritas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-veritas_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-veritas_db}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-veritas} -d ${POSTGRES_DB:-veritas_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+    image: veritas-bill-backend:latest
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - alembic upgrade head && python -m app.scripts.seed_reference_data && uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment: *backend-env
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - uploads:/app/storage/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"
+      interval: 10s
+      timeout: 6s
+      start_period: 60s
+      retries: 10
+
+  worker:
+    build:
+      context: ./backend
+    image: veritas-bill-backend:latest
+    restart: unless-stopped
+    command: ["arq", "app.worker.tasks.WorkerSettings"]
+    environment: *backend-env
+    # Shares the upload volume: the API writes the file, the worker reads it.
+    volumes:
+      - uploads:/app/storage/uploads
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_URL: http://api:8000
+    image: veritas-bill-frontend:latest
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  redis_data:
+  uploads:

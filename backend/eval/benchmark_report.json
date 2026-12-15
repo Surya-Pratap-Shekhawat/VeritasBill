@@ -1,0 +1,1104 @@
+{
+  "generated_at": "2026-12-15T16:40:51+00:00",
+  "seed": 20261215,
+  "extraction_mode": "deterministic",
+  "corpus": {
+    "clean": 5,
+    "price_ceiling": 6,
+    "disguised_duplicate": 5,
+    "unbundled_consumable": 5,
+    "tax_and_duration": 5,
+    "rotated_scan": 4
+  },
+  "warm_up_ms": 1106,
+  "overall": {
+    "documents": 30,
+    "documents_failed": 0,
+    "line_items": {
+      "expected": 145,
+      "extracted": 145,
+      "matched": 145,
+      "precision": "1.0000",
+      "recall": "1.0000",
+      "f1": "1.0000"
+    },
+    "entity_resolution": {
+      "evaluated": 145,
+      "top1_correct": 142,
+      "match_methods": {
+        "ALIAS": 61,
+        "EXACT_SKU": 26,
+        "TRIGRAM": 54,
+        "UNMATCHED": 1,
+        "VECTOR": 3
+      },
+      "top1_accuracy_pct": "97.93"
+    },
+    "rule_detection": {
+      "expected": 46,
+      "predicted": 46,
+      "true_positive": 46,
+      "precision": "1.0000",
+      "recall": "1.0000",
+      "f1": "1.0000"
+    },
+    "latency_ms": {
+      "p50": 50,
+      "p95": 2728,
+      "max": 2910
+    }
+  },
+  "by_category": {
+    "clean": {
+      "documents": 5,
+      "documents_failed": 0,
+      "line_items": {
+        "expected": 32,
+        "extracted": 32,
+        "matched": 32,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "entity_resolution": {
+        "evaluated": 32,
+        "top1_correct": 32,
+        "match_methods": {
+          "ALIAS": 14,
+          "EXACT_SKU": 4,
+          "TRIGRAM": 13,
+          "UNMATCHED": 1
+        },
+        "top1_accuracy_pct": "100.00"
+      },
+      "rule_detection": {
+        "expected": 0,
+        "predicted": 0,
+        "true_positive": 0,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "latency_ms": {
+        "p50": 58,
+        "p95": 111,
+        "max": 111
+      }
+    },
+    "price_ceiling": {
+      "documents": 6,
+      "documents_failed": 0,
+      "line_items": {
+        "expected": 27,
+        "extracted": 27,
+        "matched": 27,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "entity_resolution": {
+        "evaluated": 27,
+        "top1_correct": 27,
+        "match_methods": {
+          "ALIAS": 8,
+          "EXACT_SKU": 2,
+          "TRIGRAM": 17
+        },
+        "top1_accuracy_pct": "100.00"
+      },
+      "rule_detection": {
+        "expected": 12,
+        "predicted": 12,
+        "true_positive": 12,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "latency_ms": {
+        "p50": 50,
+        "p95": 78,
+        "max": 78
+      }
+    },
+    "disguised_duplicate": {
+      "documents": 5,
+      "documents_failed": 0,
+      "line_items": {
+        "expected": 26,
+        "extracted": 26,
+        "matched": 26,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "entity_resolution": {
+        "evaluated": 26,
+        "top1_correct": 25,
+        "match_methods": {
+          "ALIAS": 10,
+          "EXACT_SKU": 12,
+          "TRIGRAM": 3,
+          "VECTOR": 1
+        },
+        "top1_accuracy_pct": "96.15"
+      },
+      "rule_detection": {
+        "expected": 8,
+        "predicted": 8,
+        "true_positive": 8,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "latency_ms": {
+        "p50": 39,
+        "p95": 50,
+        "max": 50
+      }
+    },
+    "unbundled_consumable": {
+      "documents": 5,
+      "documents_failed": 0,
+      "line_items": {
+        "expected": 25,
+        "extracted": 25,
+        "matched": 25,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "entity_resolution": {
+        "evaluated": 25,
+        "top1_correct": 23,
+        "match_methods": {
+          "ALIAS": 10,
+          "EXACT_SKU": 3,
+          "TRIGRAM": 10,
+          "VECTOR": 2
+        },
+        "top1_accuracy_pct": "92.00"
+      },
+      "rule_detection": {
+        "expected": 9,
+        "predicted": 9,
+        "true_positive": 9,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "latency_ms": {
+        "p50": 58,
+        "p95": 60,
+        "max": 60
+      }
+    },
+    "tax_and_duration": {
+      "documents": 5,
+      "documents_failed": 0,
+      "line_items": {
+        "expected": 18,
+        "extracted": 18,
+        "matched": 18,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "entity_resolution": {
+        "evaluated": 18,
+        "top1_correct": 18,
+        "match_methods": {
+          "ALIAS": 12,
+          "EXACT_SKU": 3,
+          "TRIGRAM": 3
+        },
+        "top1_accuracy_pct": "100.00"
+      },
+      "rule_detection": {
+        "expected": 8,
+        "predicted": 8,
+        "true_positive": 8,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "latency_ms": {
+        "p50": 33,
+        "p95": 37,
+        "max": 37
+      }
+    },
+    "rotated_scan": {
+      "documents": 4,
+      "documents_failed": 0,
+      "line_items": {
+        "expected": 17,
+        "extracted": 17,
+        "matched": 17,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "entity_resolution": {
+        "evaluated": 17,
+        "top1_correct": 17,
+        "match_methods": {
+          "ALIAS": 7,
+          "EXACT_SKU": 2,
+          "TRIGRAM": 8
+        },
+        "top1_accuracy_pct": "100.00"
+      },
+      "rule_detection": {
+        "expected": 9,
+        "predicted": 9,
+        "true_positive": 9,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "f1": "1.0000"
+      },
+      "latency_ms": {
+        "p50": 2678,
+        "p95": 2910,
+        "max": 2910
+      }
+    }
+  },
+  "documents": [
+    {
+      "doc_id": "CLEAN-01",
+      "category": "clean",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 111,
+      "items_expected": 6,
+      "items_extracted": 6,
+      "items_matched": 6,
+      "sku_correct": 6,
+      "sku_total": 6,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 1,
+        "TRIGRAM": 3
+      },
+      "rules_expected": [],
+      "rules_predicted": [],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "CLEAN-02",
+      "category": "clean",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 73,
+      "items_expected": 8,
+      "items_extracted": 8,
+      "items_matched": 8,
+      "sku_correct": 8,
+      "sku_total": 8,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 2,
+        "TRIGRAM": 3,
+        "UNMATCHED": 1
+      },
+      "rules_expected": [],
+      "rules_predicted": [],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "CLEAN-03",
+      "category": "clean",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 42,
+      "items_expected": 6,
+      "items_extracted": 6,
+      "items_matched": 6,
+      "sku_correct": 6,
+      "sku_total": 6,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 4,
+        "EXACT_SKU": 1,
+        "TRIGRAM": 1
+      },
+      "rules_expected": [],
+      "rules_predicted": [],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "CLEAN-04",
+      "category": "clean",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 58,
+      "items_expected": 6,
+      "items_extracted": 6,
+      "items_matched": 6,
+      "sku_correct": 6,
+      "sku_total": 6,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 3,
+        "TRIGRAM": 3
+      },
+      "rules_expected": [],
+      "rules_predicted": [],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "CLEAN-05",
+      "category": "clean",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 57,
+      "items_expected": 6,
+      "items_extracted": 6,
+      "items_matched": 6,
+      "sku_correct": 6,
+      "sku_total": 6,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 3,
+        "TRIGRAM": 3
+      },
+      "rules_expected": [],
+      "rules_predicted": [],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "PRICE-CEILING-01",
+      "category": "price_ceiling",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 58,
+      "items_expected": 5,
+      "items_extracted": 5,
+      "items_matched": 5,
+      "sku_correct": 5,
+      "sku_total": 5,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "TRIGRAM": 3
+      },
+      "rules_expected": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@2"
+      ],
+      "rules_predicted": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@2"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "PRICE-CEILING-02",
+      "category": "price_ceiling",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 50,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "TRIGRAM": 2
+      },
+      "rules_expected": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@3"
+      ],
+      "rules_predicted": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@3"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "PRICE-CEILING-03",
+      "category": "price_ceiling",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 44,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 1,
+        "EXACT_SKU": 1,
+        "TRIGRAM": 2
+      },
+      "rules_expected": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@4"
+      ],
+      "rules_predicted": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@4"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "PRICE-CEILING-04",
+      "category": "price_ceiling",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 46,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "TRIGRAM": 2
+      },
+      "rules_expected": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@2"
+      ],
+      "rules_predicted": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@2"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "PRICE-CEILING-05",
+      "category": "price_ceiling",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 55,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "EXACT_SKU": 1,
+        "TRIGRAM": 3
+      },
+      "rules_expected": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@3"
+      ],
+      "rules_predicted": [
+        "PRICE_CEILING_EXCEEDED@1",
+        "PRICE_CEILING_EXCEEDED@3"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "PRICE-CEILING-06",
+      "category": "price_ceiling",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 78,
+      "items_expected": 6,
+      "items_extracted": 6,
+      "items_matched": 6,
+      "sku_correct": 6,
+      "sku_total": 6,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 1,
+        "TRIGRAM": 5
+      },
+      "rules_expected": [
+        "ARITHMETIC_MISMATCH@5",
+        "PRICE_CEILING_EXCEEDED@1"
+      ],
+      "rules_predicted": [
+        "ARITHMETIC_MISMATCH@5",
+        "PRICE_CEILING_EXCEEDED@1"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "DISGUISED-DUPLICATE-01",
+      "category": "disguised_duplicate",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 50,
+      "items_expected": 5,
+      "items_extracted": 5,
+      "items_matched": 5,
+      "sku_correct": 4,
+      "sku_total": 5,
+      "missed_items": [],
+      "wrong_skus": [
+        {
+          "description": "Ward Room Rent per day",
+          "expected": "PR-WARD-DAY",
+          "resolved": "PR-PVTROOM-DAY"
+        }
+      ],
+      "match_methods": {
+        "ALIAS": 1,
+        "EXACT_SKU": 2,
+        "TRIGRAM": 1,
+        "VECTOR": 1
+      },
+      "rules_expected": [
+        "DUPLICATE_CHARGE@5"
+      ],
+      "rules_predicted": [
+        "DUPLICATE_CHARGE@5"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "DISGUISED-DUPLICATE-02",
+      "category": "disguised_duplicate",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 39,
+      "items_expected": 5,
+      "items_extracted": 5,
+      "items_matched": 5,
+      "sku_correct": 5,
+      "sku_total": 5,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 2,
+        "TRIGRAM": 1
+      },
+      "rules_expected": [
+        "DUPLICATE_CHARGE@4",
+        "DUPLICATE_CHARGE@5"
+      ],
+      "rules_predicted": [
+        "DUPLICATE_CHARGE@4",
+        "DUPLICATE_CHARGE@5"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "DISGUISED-DUPLICATE-03",
+      "category": "disguised_duplicate",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 29,
+      "items_expected": 5,
+      "items_extracted": 5,
+      "items_matched": 5,
+      "sku_correct": 5,
+      "sku_total": 5,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 3
+      },
+      "rules_expected": [
+        "DUPLICATE_CHARGE@4",
+        "DUPLICATE_CHARGE@5"
+      ],
+      "rules_predicted": [
+        "DUPLICATE_CHARGE@4",
+        "DUPLICATE_CHARGE@5"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "DISGUISED-DUPLICATE-04",
+      "category": "disguised_duplicate",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 41,
+      "items_expected": 6,
+      "items_extracted": 6,
+      "items_matched": 6,
+      "sku_correct": 6,
+      "sku_total": 6,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 3,
+        "TRIGRAM": 1
+      },
+      "rules_expected": [
+        "DUPLICATE_CHARGE@6"
+      ],
+      "rules_predicted": [
+        "DUPLICATE_CHARGE@6"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "DISGUISED-DUPLICATE-05",
+      "category": "disguised_duplicate",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 28,
+      "items_expected": 5,
+      "items_extracted": 5,
+      "items_matched": 5,
+      "sku_correct": 5,
+      "sku_total": 5,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 3,
+        "EXACT_SKU": 2
+      },
+      "rules_expected": [
+        "DUPLICATE_CHARGE@4",
+        "DUPLICATE_CHARGE@5"
+      ],
+      "rules_predicted": [
+        "DUPLICATE_CHARGE@4",
+        "DUPLICATE_CHARGE@5"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "UNBUNDLED-CONSUMABLE-01",
+      "category": "unbundled_consumable",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 48,
+      "items_expected": 5,
+      "items_extracted": 5,
+      "items_matched": 5,
+      "sku_correct": 5,
+      "sku_total": 5,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 1,
+        "TRIGRAM": 2
+      },
+      "rules_expected": [
+        "UNBUNDLED_CONSUMABLE@1",
+        "UNBUNDLED_CONSUMABLE@2"
+      ],
+      "rules_predicted": [
+        "UNBUNDLED_CONSUMABLE@1",
+        "UNBUNDLED_CONSUMABLE@2"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "UNBUNDLED-CONSUMABLE-02",
+      "category": "unbundled_consumable",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 58,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 1,
+        "EXACT_SKU": 1,
+        "TRIGRAM": 2
+      },
+      "rules_expected": [
+        "UNBUNDLED_CONSUMABLE@2",
+        "UNBUNDLED_CONSUMABLE@3"
+      ],
+      "rules_predicted": [
+        "UNBUNDLED_CONSUMABLE@2",
+        "UNBUNDLED_CONSUMABLE@3"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "UNBUNDLED-CONSUMABLE-03",
+      "category": "unbundled_consumable",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 45,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "TRIGRAM": 2
+      },
+      "rules_expected": [
+        "UNBUNDLED_CONSUMABLE@1",
+        "UNBUNDLED_CONSUMABLE@2"
+      ],
+      "rules_predicted": [
+        "UNBUNDLED_CONSUMABLE@1",
+        "UNBUNDLED_CONSUMABLE@2"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "UNBUNDLED-CONSUMABLE-04",
+      "category": "unbundled_consumable",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 60,
+      "items_expected": 6,
+      "items_extracted": 6,
+      "items_matched": 6,
+      "sku_correct": 5,
+      "sku_total": 6,
+      "missed_items": [],
+      "wrong_skus": [
+        {
+          "description": "Ward Room Rent per day",
+          "expected": "PR-WARD-DAY",
+          "resolved": "PR-PVTROOM-DAY"
+        }
+      ],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 1,
+        "TRIGRAM": 2,
+        "VECTOR": 1
+      },
+      "rules_expected": [
+        "UNBUNDLED_CONSUMABLE@1",
+        "UNBUNDLED_CONSUMABLE@5"
+      ],
+      "rules_predicted": [
+        "UNBUNDLED_CONSUMABLE@1",
+        "UNBUNDLED_CONSUMABLE@5"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "UNBUNDLED-CONSUMABLE-05",
+      "category": "unbundled_consumable",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 58,
+      "items_expected": 6,
+      "items_extracted": 6,
+      "items_matched": 6,
+      "sku_correct": 5,
+      "sku_total": 6,
+      "missed_items": [],
+      "wrong_skus": [
+        {
+          "description": "Ward Room Rent per day",
+          "expected": "PR-WARD-DAY",
+          "resolved": "PR-PVTROOM-DAY"
+        }
+      ],
+      "match_methods": {
+        "ALIAS": 3,
+        "TRIGRAM": 2,
+        "VECTOR": 1
+      },
+      "rules_expected": [
+        "UNBUNDLED_CONSUMABLE@2"
+      ],
+      "rules_predicted": [
+        "UNBUNDLED_CONSUMABLE@2"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "TAX-AND-DURATION-01",
+      "category": "tax_and_duration",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 28,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 3,
+        "EXACT_SKU": 1
+      },
+      "rules_expected": [
+        "TAX_SLAB_VIOLATION@1",
+        "TAX_SLAB_VIOLATION@2"
+      ],
+      "rules_predicted": [
+        "TAX_SLAB_VIOLATION@1",
+        "TAX_SLAB_VIOLATION@2"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "TAX-AND-DURATION-02",
+      "category": "tax_and_duration",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 36,
+      "items_expected": 3,
+      "items_extracted": 3,
+      "items_matched": 3,
+      "sku_correct": 3,
+      "sku_total": 3,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "TRIGRAM": 1
+      },
+      "rules_expected": [
+        "TAX_SLAB_VIOLATION@1",
+        "TAX_SLAB_VIOLATION@3"
+      ],
+      "rules_predicted": [
+        "TAX_SLAB_VIOLATION@1",
+        "TAX_SLAB_VIOLATION@3"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "TAX-AND-DURATION-03",
+      "category": "tax_and_duration",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 26,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 2
+      },
+      "rules_expected": [
+        "DURATION_ANOMALY@1"
+      ],
+      "rules_predicted": [
+        "DURATION_ANOMALY@1"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "TAX-AND-DURATION-04",
+      "category": "tax_and_duration",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 33,
+      "items_expected": 3,
+      "items_extracted": 3,
+      "items_matched": 3,
+      "sku_correct": 3,
+      "sku_total": 3,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "TRIGRAM": 1
+      },
+      "rules_expected": [
+        "DURATION_ANOMALY@1"
+      ],
+      "rules_predicted": [
+        "DURATION_ANOMALY@1"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "TAX-AND-DURATION-05",
+      "category": "tax_and_duration",
+      "scanned": false,
+      "error": null,
+      "latency_ms": 37,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 3,
+        "TRIGRAM": 1
+      },
+      "rules_expected": [
+        "TAX_SLAB_VIOLATION@1",
+        "TAX_SLAB_VIOLATION@3"
+      ],
+      "rules_predicted": [
+        "TAX_SLAB_VIOLATION@1",
+        "TAX_SLAB_VIOLATION@3"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "ROTATED-SCAN-01",
+      "category": "rotated_scan",
+      "scanned": true,
+      "error": null,
+      "latency_ms": 2910,
+      "items_expected": 5,
+      "items_extracted": 5,
+      "items_matched": 5,
+      "sku_correct": 5,
+      "sku_total": 5,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 2,
+        "EXACT_SKU": 1,
+        "TRIGRAM": 2
+      },
+      "rules_expected": [
+        "DUPLICATE_CHARGE@5",
+        "PRICE_CEILING_EXCEEDED@1"
+      ],
+      "rules_predicted": [
+        "DUPLICATE_CHARGE@5",
+        "PRICE_CEILING_EXCEEDED@1"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "ROTATED-SCAN-02",
+      "category": "rotated_scan",
+      "scanned": true,
+      "error": null,
+      "latency_ms": 2480,
+      "items_expected": 4,
+      "items_extracted": 4,
+      "items_matched": 4,
+      "sku_correct": 4,
+      "sku_total": 4,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 3,
+        "TRIGRAM": 1
+      },
+      "rules_expected": [
+        "GRAND_TOTAL_MISMATCH@doc",
+        "PRICE_CEILING_EXCEEDED@1"
+      ],
+      "rules_predicted": [
+        "GRAND_TOTAL_MISMATCH@doc",
+        "PRICE_CEILING_EXCEEDED@1"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "ROTATED-SCAN-03",
+      "category": "rotated_scan",
+      "scanned": true,
+      "error": null,
+      "latency_ms": 2728,
+      "items_expected": 5,
+      "items_extracted": 5,
+      "items_matched": 5,
+      "sku_correct": 5,
+      "sku_total": 5,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 1,
+        "EXACT_SKU": 1,
+        "TRIGRAM": 3
+      },
+      "rules_expected": [
+        "ARITHMETIC_MISMATCH@5",
+        "TAX_SLAB_VIOLATION@2",
+        "UNBUNDLED_CONSUMABLE@3",
+        "UNBUNDLED_CONSUMABLE@4"
+      ],
+      "rules_predicted": [
+        "ARITHMETIC_MISMATCH@5",
+        "TAX_SLAB_VIOLATION@2",
+        "UNBUNDLED_CONSUMABLE@3",
+        "UNBUNDLED_CONSUMABLE@4"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    },
+    {
+      "doc_id": "ROTATED-SCAN-04",
+      "category": "rotated_scan",
+      "scanned": true,
+      "error": null,
+      "latency_ms": 2678,
+      "items_expected": 3,
+      "items_extracted": 3,
+      "items_matched": 3,
+      "sku_correct": 3,
+      "sku_total": 3,
+      "missed_items": [],
+      "wrong_skus": [],
+      "match_methods": {
+        "ALIAS": 1,
+        "TRIGRAM": 2
+      },
+      "rules_expected": [
+        "PRICE_CEILING_EXCEEDED@2"
+      ],
+      "rules_predicted": [
+        "PRICE_CEILING_EXCEEDED@2"
+      ],
+      "rules_false_positive": [],
+      "rules_missed": []
+    }
+  ]
+}

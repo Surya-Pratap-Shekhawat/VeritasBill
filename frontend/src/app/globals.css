@@ -1,0 +1,235 @@
+@import "tailwindcss";
+
+/*
+ * Veritas Bill — industrial dark financial workstation.
+ * Colour is reserved for audit status: critical #EF4444, warning #F59E0B, verified #10B981.
+ * Everything else is obsidian greys separated by 1px #27272A hairlines.
+ */
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "JetBrains Mono", monospace;
+}
+
+@theme {
+  /* Obsidian surfaces, darkest to lightest */
+  --color-canvas: #09090b;
+  --color-well: #0e0e12; /* recessed: inputs, document sheets, empty wells */
+  --color-panel: #111114;
+  --color-surface: #141419; /* elevated panels: cards, drawers, dialogs */
+  --color-raised: #16161a;
+  --color-hover: #18181b;
+  --color-active: #1c1c22; /* selected / active row */
+  --color-elevated: #1f1f24;
+  --color-line: #27272a;
+  --color-line-strong: #3f3f46;
+
+  /* Audit status (the only colours in the UI) */
+  --color-critical: #ef4444;
+  --color-warning: #f59e0b;
+  --color-verified: #10b981;
+  --color-unmatched: #71717a;
+
+  --radius-sm: 3px;
+  --radius: 4px;
+  --radius-md: 6px;
+
+  --animate-bbox-pulse: bbox-pulse 1.6s ease-in-out infinite;
+  --animate-telemetry-scan: telemetry-scan 1.4s linear infinite;
+}
+
+:root {
+  color-scheme: dark;
+  --surface-canvas: #09090b;
+  --surface-panel: #111114;
+  --surface-raised: #16161a;
+  --surface-elevated: #1f1f24;
+  --border-hairline: 1px solid #27272a;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    background: var(--surface-canvas);
+    color: #e4e4e7;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  *,
+  ::before,
+  ::after {
+    border-color: #27272a;
+  }
+
+  ::selection {
+    background: #3f3f46;
+    color: #fafafa;
+  }
+
+  :focus-visible {
+    outline: 1px solid #a1a1aa;
+    outline-offset: 1px;
+  }
+
+  /* Crisp, thin scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #27272a transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #27272a;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3f3f46;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Numbers, prices, quantities and SKU codes: mono + tabular figures. */
+@utility num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  font-feature-settings: "tnum" 1, "zero" 1;
+  letter-spacing: -0.01em;
+}
+
+@utility hairline {
+  border: 1px solid #27272a;
+}
+
+/* Panel edge: a 1px top highlight that separates stacked obsidian surfaces. */
+@utility inset-hairline {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+/* Architectural dot grid behind the empty workstation canvas. */
+@utility dot-grid {
+  background-color: #09090b;
+  background-image: radial-gradient(#27272a 1px, transparent 1px);
+  background-size: 20px 20px;
+  background-position: -10px -10px;
+}
+
+/* Selected bounding box: a subtle stroke/fill breath, no glow. */
+@keyframes bbox-pulse {
+  0%,
+  100% {
+    stroke-opacity: 1;
+    fill-opacity: 0.16;
+  }
+  50% {
+    stroke-opacity: 0.55;
+    fill-opacity: 0.06;
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes palette-in {
+  from {
+    transform: translateY(-6px) scale(0.99);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.slide-in-right {
+  animation: slide-in-right 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.overlay-in {
+  animation: overlay-in 140ms ease-out;
+}
+
+.palette-in {
+  animation: palette-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes telemetry-scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
+.bbox-pulse {
+  animation: var(--animate-bbox-pulse);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bbox-pulse,
+  .slide-in-right,
+  .overlay-in,
+  .palette-in,
+  .animate-telemetry-scan,
+  .animate-pulse {
+    animation: none !important;
+  }
+}
