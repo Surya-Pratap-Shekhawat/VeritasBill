@@ -85,13 +85,13 @@ EXPECTED_FINDINGS: dict[SamplePreset, list[tuple[RuleCode, int | None]]] = {
 EXPECTED_TOTALS: dict[SamplePreset, tuple[str, str, str]] = {
     # (total_billed, total_verified_fair, total_overcharge)
     SamplePreset.HOSPITAL: ("30427.16", "18581.96", "11845.20"),
-    SamplePreset.DIAGNOSTIC: ("4436.84", "3650.00", "786.84"),
+    SamplePreset.DIAGNOSTIC: ("4431.10", "3650.00", "781.10"),
     SamplePreset.AUTO: ("14088.40", "10183.40", "3905.00"),
 }
 # Per-line overcharge deltas that the dispute table must show.
 EXPECTED_LINE_DELTAS: dict[SamplePreset, dict[int, str]] = {
     SamplePreset.HOSPITAL: {1: "553.20", 2: "162.00", 5: "180.00", 7: "10800.00", 8: "150.00"},
-    SamplePreset.DIAGNOSTIC: {2: "450.00", 3: "45.00", 5: "35.84", 6: "56.00", 7: "200.00"},
+    SamplePreset.DIAGNOSTIC: {2: "450.00", 3: "45.00", 5: "33.60", 6: "52.50", 7: "200.00"},
     SamplePreset.AUTO: {1: "1711.00", 7: "944.00"},
 }
 EXPECTED_SOURCES: dict[SamplePreset, str] = {

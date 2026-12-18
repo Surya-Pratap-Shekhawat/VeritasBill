@@ -90,6 +90,13 @@ _NOISE_RE: Final = re.compile(
 
 PACK_MULTIPLIER_MIN: Final = 1
 PACK_MULTIPLIER_MAX: Final = 500
+# Descriptions are capped before any regex runs, so no pattern sees unbounded input.
+DESCRIPTION_MAX_CHARS: Final = 500
+
+# "10x10 cm" gauze or "2 x 2 in" dressings are dimensions, not pack counts.
+_DIMENSION_AFTER: Final = (
+    r"(?!\s*(?:cm|mm|m|in|inch|inches|ft|mtr|mtrs|meters?|metres?)\b|\s*[\"″])"
+)
 
 _COUNT_WORDS: Final = (
     r"(?:tabs?|tablets?|caps?|capsules?|nos?|pcs?|pieces|units?|vials?|amps?|ampoules?|sachets?)"
@@ -97,11 +104,15 @@ _COUNT_WORDS: Final = (
 
 # Ordered by specificity. Each pattern's groups are multiplied together.
 _PACK_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
-    # "1x10", "1 X 10", "1*10", "10×10"
-    re.compile(r"(?<![\w.])(\d{1,3})\s*[x×*]\s*(\d{1,3})(?![\w.])", re.IGNORECASE),
-    # "strip of 10", "pack of 15", "box of 6"
+    # "1x10", "1 X 10", "1*10", "10×10" (not "10x10 cm")
     re.compile(
-        r"\b(?:strip|pack|box|bottle|carton|packet|pkt|blister)\s+of\s+(\d{1,3})\b",
+        r"(?<![\w.])(\d{1,3})\s*[x×*]\s*(\d{1,3})(?![\w.])" + _DIMENSION_AFTER, re.IGNORECASE
+    ),
+    # "strip of 10", "pack of 15", "box of 6", "cartridge of 5"
+    re.compile(
+        r"\b(?:strips?|packs?|box(?:es)?|bottles?|cartons?|packets?|pkts?|blisters?|cartridges?"
+        r"|vials?|ampoules?|amps?|tubes?|sachets?|pens?)\s+of\s+(\d{1,3})\b(?![.,]\d)"
+        + _DIMENSION_AFTER,
         re.IGNORECASE,
     ),
     # "(10 tabs)", "( 15 caps )"
@@ -162,14 +173,18 @@ def _collapse(text: str) -> str:
     return _WS_RE.sub(" ", text).strip()
 
 
+def _cap(raw: str | None) -> str:
+    return (raw or "")[:DESCRIPTION_MAX_CHARS]
+
+
 def strip_noise_tokens(raw: str) -> str:
     """Remove batch/expiry/HSN/GST/MRP annotations (with their values). Returns upper case."""
-    return _collapse(_NOISE_RE.sub(" ", raw.upper()))
+    return _collapse(_NOISE_RE.sub(" ", _cap(raw).upper()))
 
 
 def strip_pack_annotations(raw: str) -> str:
     """Remove pack-size annotations such as "(1X10)", "10'S" or "STRIP OF 10"."""
-    text = raw
+    text = _cap(raw)
     for pattern in _PACK_PATTERNS:
         text = pattern.sub(" ", text)
     return _collapse(text.replace("()", " "))
@@ -256,6 +271,7 @@ def extract_pack_multiplier(raw: str) -> int:
     "1x10" -> 10, "10x10" -> 100, "10's" / "10s" / "strip of 10" / "(10 tabs)" -> 10.
     The result is clamped to [1, 500].
     """
+    raw = _cap(raw)
     for pattern in _PACK_PATTERNS:
         match = pattern.search(raw)
         if match is None:
@@ -270,10 +286,13 @@ def extract_pack_multiplier(raw: str) -> int:
 
 
 def _group_by_unit(tokens: Iterable[str]) -> dict[str, list[str]]:
+    """Group strength tokens by unit. Micrograms join milligrams (500mcg == 0.5mg)."""
     groups: dict[str, list[str]] = defaultdict(list)
     for token in tokens:
         match = _TOKEN_SPLIT_RE.match(token)
-        if match is not None:
+        if match is not None and match.group(2) == "mcg":
+            groups["mg"].append(_format_amount(Decimal(match.group(1)) / 1000))
+        elif match is not None:
             groups[match.group(2)].append(match.group(1))
         elif re.fullmatch(r"\d+w\d{2}", token):
             groups["sae"].append(token)
@@ -296,7 +315,10 @@ def dosages_conflict(left: set[str], right: set[str]) -> bool:
         a, b = left_groups[unit], right_groups[unit]
         if set(a) == set(b):
             continue
-        summable = unit in {"mg", "mcg", "ml", "iu"} and (len(a) == 1 or len(b) == 1)
+        numeric = unit in {"mg", "ml", "iu", "%"}
+        if numeric and {Decimal(x) for x in a} == {Decimal(x) for x in b}:
+            continue  # 0.5mg vs 500mcg
+        summable = unit in {"mg", "ml", "iu"} and (len(a) == 1 or len(b) == 1)
         if summable and sum(map(Decimal, a)) == sum(map(Decimal, b)):
             continue
         return True

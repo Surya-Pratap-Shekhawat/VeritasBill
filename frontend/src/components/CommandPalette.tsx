@@ -1,11 +1,11 @@
 "use client";
 
-import { ArrowRightLeft, CornerDownLeft, FileText, FlaskConical, LoaderCircle, Plus, Search } from "lucide-react";
+import { ArrowRight, FileText, LoaderCircle, Plus, Search, TableProperties } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 
 import { WORKSPACE_MODES, type WorkspaceMode } from "@/components/TopCommandBar";
 import { ApiError } from "@/lib/api";
-import { formatMoney, formatRelativeTime, isPositive, shortId } from "@/lib/format";
+import { displayName, formatMoneyWhole, formatRelativeTime, isPositive, shortId } from "@/lib/format";
 import { SAMPLE_CASES } from "@/lib/samples";
 import { cn } from "@/lib/utils";
 import type { JobSummary, SamplePreset } from "@/types/forensics";
@@ -21,7 +21,7 @@ interface CommandPaletteProps {
   onNewAudit: () => void;
 }
 
-type Group = "Actions" | "Live samples" | "Cases";
+type Group = "Actions" | "Sample Invoices" | "History";
 
 interface PaletteCommand {
   id: string;
@@ -34,14 +34,20 @@ interface PaletteCommand {
   run: () => void | Promise<void>;
 }
 
-const GROUP_ORDER: readonly Group[] = ["Actions", "Live samples", "Cases"];
+const GROUP_ORDER: readonly Group[] = ["Actions", "Sample Invoices", "History"];
 
 function matches(command: PaletteCommand, terms: string[]): boolean {
   const haystack = `${command.label} ${command.keywords}`.toLowerCase();
   return terms.every((term) => haystack.includes(term));
 }
 
-/** Ctrl/⌘ K overlay: jump to a case, launch a sample audit or switch workspace. */
+function Keycap({ children }: { children: ReactNode }) {
+  return (
+    <kbd className="num rounded-sm border border-line px-1 text-[11px] leading-4 text-fg-3">{children}</kbd>
+  );
+}
+
+/** Ctrl/⌘ K: jump to an audit, run a sample invoice or switch view. */
 export function CommandPalette({
   onClose,
   jobs,
@@ -60,7 +66,9 @@ export function CommandPalette({
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus();
+    return () => previous?.focus();
   }, []);
 
   const commands = useMemo<PaletteCommand[]>(() => {
@@ -68,19 +76,19 @@ export function CommandPalette({
       {
         id: "new-audit",
         group: "Actions",
-        label: "New audit: upload a bill",
-        keywords: "upload file pdf image new case",
+        label: "New audit",
+        keywords: "upload file pdf image bill",
         icon: <Plus size={14} />,
-        hint: <kbd className="num text-[10.5px]">U</kbd>,
+        hint: <Keycap>U</Keycap>,
         run: onNewAudit,
       },
       ...WORKSPACE_MODES.filter(([key]) => key !== mode).map(
         ([key, label]): PaletteCommand => ({
           id: `mode-${key}`,
           group: "Actions",
-          label: `Switch to ${label}`,
-          keywords: key === "reference" ? "catalogue price schedule rrf resolver lab sku" : "workstation ledger audit cases",
-          icon: <ArrowRightLeft size={14} />,
+          label: `Go to ${label}`,
+          keywords: key === "reference" ? "catalog price ceiling sku match tester" : "audits ledger history",
+          icon: <TableProperties size={14} />,
           run: () => onModeChange(key),
         }),
       ),
@@ -88,38 +96,41 @@ export function CommandPalette({
     const samples = SAMPLE_CASES.map(
       (sample): PaletteCommand => ({
         id: `sample-${sample.preset}`,
-        group: "Live samples",
-        label: `Run sample: ${sample.title}`,
-        keywords: `${sample.preset} ${sample.vendor} ${sample.violations.join(" ")} demo`,
-        icon: <FlaskConical size={14} />,
-        hint: <span className="num text-[10.5px]">{sample.violations.length} violations</span>,
+        group: "Sample Invoices",
+        label: sample.title,
+        keywords: `${sample.preset} ${sample.vendor} ${sample.checks} sample demo`,
+        icon: <ArrowRight size={14} />,
+        hint: <span className="text-[11px] text-fg-3">{sample.issueCount} issues</span>,
         run: () => onLaunchSample(sample.preset),
       }),
     );
-    const cases = jobs.map(
+    const history = jobs.map(
       (job): PaletteCommand => ({
         id: `case-${job.job_id}`,
-        group: "Cases",
-        label: job.vendor_name ?? job.filename,
+        group: "History",
+        label: job.vendor_name ? displayName(job.vendor_name) : job.filename,
         keywords: `${job.filename} ${job.invoice_number ?? ""} ${job.job_id} ${shortId(job.job_id)} ${job.status}`,
         icon: <FileText size={14} />,
         hint: (
-          <span className="flex items-center gap-2 text-[10.5px]">
+          <span className="flex items-center gap-3 text-[11px]">
             {job.status === "COMPLETED" ? (
-              <span className={cn("num", isPositive(job.total_overcharge) ? "text-critical" : "text-verified")}>
-                {formatMoney(job.total_overcharge, job.currency)}
-              </span>
+              isPositive(job.total_overcharge) ? (
+                <span className="num text-critical">{formatMoneyWhole(job.total_overcharge, job.currency)} over</span>
+              ) : (
+                <span className="text-verified">Fair</span>
+              )
             ) : (
-              <span className={cn("num", job.status === "FAILED" ? "text-warning" : "text-zinc-400")}>{job.status}</span>
+              <span className={job.status === "FAILED" ? "text-critical" : "text-warning"}>
+                {job.status === "FAILED" ? "Failed" : "Running"}
+              </span>
             )}
-            <span className="num text-zinc-600">{formatRelativeTime(job.created_at)}</span>
-            {job.job_id === activeJobId && <span className="text-zinc-500">open</span>}
+            <span className="text-fg-3">{job.job_id === activeJobId ? "Open" : formatRelativeTime(job.created_at)}</span>
           </span>
         ),
         run: () => onOpenCase(job.job_id),
       }),
     );
-    return [...actions, ...samples, ...cases];
+    return [...actions, ...samples, ...history];
   }, [jobs, activeJobId, mode, onOpenCase, onLaunchSample, onModeChange, onNewAudit]);
 
   const visible = useMemo(() => {
@@ -131,9 +142,7 @@ export function CommandPalette({
   useEffect(() => setCursor(0), [query]);
 
   useEffect(() => {
-    listRef.current
-      ?.querySelector<HTMLElement>(`[data-index="${cursor}"]`)
-      ?.scrollIntoView({ block: "nearest" });
+    listRef.current?.querySelector<HTMLElement>(`[data-index="${cursor}"]`)?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
   const execute = async (command: PaletteCommand | undefined) => {
@@ -144,7 +153,7 @@ export function CommandPalette({
       await command.run();
       onClose();
     } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : "The command failed.");
+      setError(cause instanceof ApiError ? cause.message : "That command failed.");
     } finally {
       setRunning(null);
     }
@@ -175,7 +184,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="overlay-in fixed inset-0 z-[60] flex items-start justify-center bg-black/60 p-4 pt-[12vh]"
+      className="fade-in fixed inset-0 z-[60] flex items-start justify-center bg-black/60 p-4 pt-[14vh]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -183,40 +192,36 @@ export function CommandPalette({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Command palette"
+        aria-label="Search and commands"
         onKeyDown={onKeyDown}
-        className="palette-in inset-hairline w-full max-w-[600px] overflow-hidden rounded-md border border-line-strong bg-surface shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
+        className="dialog-in w-full max-w-[540px] overflow-hidden rounded-lg border border-white/[0.12] bg-surface shadow-2xl"
       >
-        <div className="flex h-11 items-center gap-2.5 border-b border-line px-3.5">
-          <Search size={15} className="shrink-0 text-zinc-500" />
+        <div className="flex h-11 items-center gap-2.5 border-b border-line-subtle px-3.5">
+          <Search size={14} className="shrink-0 text-fg-3" />
           <input
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search cases, run a sample audit, switch workspace…"
+            placeholder="Search audits, samples and actions…"
             spellCheck={false}
             role="combobox"
             aria-expanded="true"
             aria-controls="command-palette-list"
             aria-activedescendant={visible[cursor] ? `cmd-${visible[cursor].id}` : undefined}
-            className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none"
+            className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-fg placeholder:text-fg-3 focus:outline-none"
           />
-          <kbd className="num rounded-sm border border-line bg-canvas px-1.5 text-[10px] text-zinc-500">Esc</kbd>
+          <Keycap>Esc</Keycap>
         </div>
 
         <ul id="command-palette-list" ref={listRef} role="listbox" className="max-h-[52vh] overflow-y-auto p-1.5">
-          {visible.length === 0 && <li className="px-3 py-6 text-center text-[12px] text-zinc-500">No matching commands.</li>}
+          {visible.length === 0 && <li className="px-3 py-8 text-center text-[12px] text-fg-3">No results</li>}
           {visible.map((command, index) => {
             const header = command.group !== lastGroup ? command.group : null;
             lastGroup = command.group;
             const active = index === cursor;
             return (
               <li key={command.id} role="presentation">
-                {header && (
-                  <div className="px-2.5 pt-2.5 pb-1 text-[10.5px] font-medium tracking-[0.12em] text-zinc-600 uppercase">
-                    {header}
-                  </div>
-                )}
+                {header && <div className="px-2.5 pt-2.5 pb-1 text-[11px] text-fg-3">{header}</div>}
                 <button
                   type="button"
                   id={`cmd-${command.id}`}
@@ -226,16 +231,15 @@ export function CommandPalette({
                   onMouseMove={() => setCursor(index)}
                   onClick={() => void execute(command)}
                   className={cn(
-                    "flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-[12.5px]",
-                    active ? "bg-active text-zinc-50" : "text-zinc-300",
+                    "flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-[13px]",
+                    active ? "bg-selected text-fg" : "text-fg-2",
                   )}
                 >
-                  <span className={cn("shrink-0", active ? "text-zinc-200" : "text-zinc-500")}>
+                  <span className={cn("shrink-0", active ? "text-fg" : "text-fg-3")}>
                     {running === command.id ? <LoaderCircle size={14} className="animate-spin" /> : command.icon}
                   </span>
                   <span className="min-w-0 flex-1 truncate">{command.label}</span>
-                  {command.hint && <span className="shrink-0 text-zinc-500">{command.hint}</span>}
-                  {active && <CornerDownLeft size={12} className="shrink-0 text-zinc-500" />}
+                  {command.hint && <span className="shrink-0">{command.hint}</span>}
                 </button>
               </li>
             );
@@ -243,18 +247,17 @@ export function CommandPalette({
         </ul>
 
         {error && (
-          <div role="alert" className="border-t border-line bg-warning/10 px-3.5 py-2 text-[12px] text-warning">
+          <div role="alert" className="border-t border-critical-line bg-critical-soft px-3.5 py-2 text-[12px] text-fg">
             {error}
           </div>
         )}
-        <div className="flex h-8 items-center gap-4 border-t border-line px-3.5 text-[10.5px] text-zinc-600">
-          <span>
-            <kbd className="num">↑ ↓</kbd> navigate
+        <div className="flex h-8 items-center gap-4 border-t border-line-subtle px-3.5 text-[11px] text-fg-3">
+          <span className="flex items-center gap-1.5">
+            <Keycap>↑↓</Keycap> move
           </span>
-          <span>
-            <kbd className="num">↵</kbd> run
+          <span className="flex items-center gap-1.5">
+            <Keycap>↵</Keycap> open
           </span>
-          <span className="ml-auto num">{visible.length} results</span>
         </div>
       </div>
     </div>

@@ -67,7 +67,12 @@ _NON_FINITE_TOKENS: Final = frozenset(
     {"nan", "+nan", "-nan", "snan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}
 )
 _TRAILING_SLASH_DASH_RE: Final = re.compile(r"/\s*[-=]\s*$")
+# Accounting credit/debit suffixes: "180.55 Cr" is a credit (negative), "180.55 Dr" a debit.
+_CREDIT_SUFFIX_RE: Final = re.compile(r"\s*\b(cr|dr)\.?\s*$", re.IGNORECASE)
+# OCR often reads the rupee glyph as "?" (or a stray "/") right before the digits.
+_MISREAD_SYMBOL_PREFIX_RE: Final = re.compile(r"^[?/]+(?=\s*[\d.(])")
 _CURRENCY_TOKEN_RE: Final = re.compile(r"(?i)rs\.?|inr|usd|eur|gbp|[₹$€£]")
+_CONTROL_CHARS_RE: Final = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f​-‏  ﻿]")
 _WHITESPACE_RE: Final = re.compile(r"\s+")
 _PLAIN_NUMBER_RE: Final = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 _QUANTITY_RE: Final = re.compile(
@@ -88,17 +93,28 @@ def _is_null_token(value: Any) -> bool:
 
 def _parse_numeric_string(raw: str, *, strip_percent: bool = False) -> Decimal:
     s = raw.strip()
+    if len(s) > 64:  # no real amount is this long; never feed huge strings to Decimal
+        raise ValueError(f"cannot parse {raw[:24]!r}... as a number")
     if s.casefold() in _NON_FINITE_TOKENS:
         raise ValueError(f"non-finite value {raw!r} is not allowed")
     s = _TRAILING_SLASH_DASH_RE.sub("", s)
+    negative = False
+    suffix = _CREDIT_SUFFIX_RE.search(s)
+    if suffix is not None:
+        negative = suffix.group(1).casefold() == "cr"
+        s = s[: suffix.start()]
     if strip_percent:
         s = s.rstrip().removesuffix("%")
-    s = _CURRENCY_TOKEN_RE.sub("", s)
+    s = _CURRENCY_TOKEN_RE.sub("", s).strip()
+    s = _MISREAD_SYMBOL_PREFIX_RE.sub("", s)
     s = _WHITESPACE_RE.sub("", s.replace(",", ""))
 
-    negative = False
     if len(s) >= 2 and s.startswith("(") and s.endswith(")"):  # accounting negative "(1,250.00)"
         negative, s = True, s[1:-1]
+    if len(s) >= 2 and s.endswith("-") and not s.startswith(("-", "+")):  # "180.55-"
+        negative, s = True, s[:-1]
+    if s.startswith("-") and negative:  # "-180.55 Cr" is still a single negative
+        s = s[1:]
 
     if s.casefold() in _NON_FINITE_TOKENS:
         raise ValueError(f"non-finite value {raw!r} is not allowed")
@@ -146,6 +162,33 @@ def _quantize(value: Decimal, quantum: Decimal, max_abs: Decimal, label: str) ->
 
 def clean_money(value: Any) -> Decimal:
     return _quantize(_coerce_to_decimal(value), MONEY_QUANTUM, MONEY_MAX_ABS, "amount")
+
+
+def parse_money(raw: Any) -> Decimal | None:
+    """Best-effort money parse that never raises: the cleaned `Decimal`, or None.
+
+    Handles lakh and international grouping (`1,25,000.50`, `1,250.50`), currency glyphs and
+    codes (`₹`, `Rs.`, `INR`, `$`, `USD`, OCR-misread `?`), a trailing `/-`, spaces around the
+    decimal point, and accounting negatives (`-180.55`, `(180.55)`, `180.55 Cr`, `180.55-`).
+    Placeholders, NaN/Infinity and amounts beyond `Numeric(12, 2)` give None.
+    """
+    if _is_null_token(raw):
+        return None
+    try:
+        return clean_money(raw)
+    except (ValueError, ArithmeticError):
+        return None
+
+
+def sanitize_text(value: Any, max_length: int) -> str | None:
+    """Strip control/zero-width characters, collapse whitespace and clamp to `max_length`."""
+    if value is None:
+        return None
+    text = _CONTROL_CHARS_RE.sub(" ", str(value))
+    text = _WHITESPACE_RE.sub(" ", text).strip()
+    if not text:
+        return None
+    return text[:max_length].rstrip()
 
 
 def clean_money_or_zero(value: Any) -> Decimal:
@@ -241,14 +284,29 @@ _DATE_FORMATS: Final = (
     "%d-%B-%Y",
     "%b %d, %Y",
     "%B %d, %Y",
+    "%b %d %Y",
+    "%B %d %Y",
+    "%d %b, %Y",
+    "%d %B, %Y",
     "%Y/%m/%d",
+    "%Y.%m.%d",
 )
+# A time printed after the date ("12/08/2021 10:30 AM", "2026-03-10T09:15:00").
+_TRAILING_TIME_RE: Final = re.compile(
+    r"(?:[ T]+\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\s*(?:[AP]\.?M\.?)?(?:Z|[+-]\d{2}:?\d{2})?)$",
+    re.IGNORECASE,
+)
+_MIN_INVOICE_YEAR: Final = 1990
+_MAX_INVOICE_YEAR: Final = 2100
 
 
 def parse_invoice_date(value: Any) -> date | None:
-    """Parse common invoice date layouts.
+    """Parse common invoice date layouts; None when the text is not a real date.
 
-    Ambiguous numeric dates are read **day-first**, as on Indian bills.
+    Ambiguous numeric dates are read **day-first** (`DD-MM-YYYY`, `DD/MM/YY`), as on Indian
+    bills. ISO `YYYY-MM-DD` and month names (`Aug 12, 2021`, `12 Aug 2021`) are understood.
+    An impossible date (`31/02/2026`), an implausible year or unreadable text gives None, so a
+    bad date never rejects an otherwise valid bill.
     """
     if _is_null_token(value):
         return None
@@ -257,17 +315,24 @@ def parse_invoice_date(value: Any) -> date | None:
     if isinstance(value, date):
         return value
     if not isinstance(value, str):
-        raise ValueError(f"unsupported date type {type(value).__name__}")
-    text = _WHITESPACE_RE.sub(" ", value.strip()).rstrip(".")
+        return None
+    text = _WHITESPACE_RE.sub(" ", value.strip())[:64].rstrip(".,")
+    text = _TRAILING_TIME_RE.sub("", text).strip()
+    parsed: date | None = None
     for fmt in _DATE_FORMATS:
         try:
-            return datetime.strptime(text, fmt).date()
+            parsed = datetime.strptime(text, fmt).date()
+            break
         except ValueError:
             continue
-    try:
-        return datetime.fromisoformat(text).date()
-    except ValueError as exc:
-        raise ValueError(f"unrecognised date format {value!r}") from exc
+    if parsed is None:
+        try:
+            parsed = datetime.fromisoformat(text).date()
+        except ValueError:
+            return None
+    if not _MIN_INVOICE_YEAR <= parsed.year <= _MAX_INVOICE_YEAR:
+        return None
+    return parsed
 
 
 # --------------------------------------------------------------------------------------
@@ -362,7 +427,9 @@ class RawExtractedItem(ContractModel):
     @field_validator("raw_description", mode="before")
     @classmethod
     def _collapse_whitespace(cls, value: Any) -> Any:
-        return _WHITESPACE_RE.sub(" ", value).strip() if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        return _WHITESPACE_RE.sub(" ", _CONTROL_CHARS_RE.sub(" ", value)).strip()
 
 
 class DocumentExtractionResult(ContractModel):

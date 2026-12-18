@@ -343,7 +343,7 @@ class TestReferenceCatalog:
         by_name = {e.canonical_name: e for e in REFERENCE_CATALOG}
         amox = by_name["Amoxicillin 500mg + Clavulanic Acid 125mg Tablet"]
         assert amox.ceiling_price == Decimal("20.40")
-        assert amox.expected_tax_rate == Decimal("12.00")
+        assert amox.expected_tax_rate == Decimal("5.00")  # 56th GST Council: 5% from 22 Sept 2025
         assert amox.unit_of_measure is UnitOfMeasure.TAB
         assert set(amox.aliases) >= {"Augmentin 625 Duo", "Moxikind-CV 625", "Clavam 625"}
         assert by_name["Insulin Glargine 100IU/ml Cartridge"].expected_tax_rate == Decimal("5.00")

@@ -237,7 +237,7 @@ export interface UploadOptions {
 }
 
 // ---------------------------------------------------------------------------------------
-// Step 6: live samples, dispute dossier, reference RRF lab
+// Step 6: live samples, dispute notice, rate schedules and match tester
 // ---------------------------------------------------------------------------------------
 
 /** POST /api/v1/jobs/samples/{preset}. */

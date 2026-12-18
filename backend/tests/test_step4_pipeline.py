@@ -423,7 +423,7 @@ class TestDeterministicExtractor:
         assert result.stated_grand_total == Decimal("696.20")
 
     def test_no_items_raises(self) -> None:
-        with pytest.raises(ExtractionError, match="no billed line items"):
+        with pytest.raises(ExtractionError, match="No billable line items"):
             extract_deterministic([block(1, "Discharge summary only", 0.1, 0.1, 0.5, 0.12)])
 
     def test_prompt_format(self) -> None:
@@ -681,7 +681,7 @@ class TestApiEndToEnd:
         assert queue.jobs == [("process_audit_job", (job_id,), {"_job_id": f"audit:{job_id}"})]
         stored = list(Path(settings.UPLOAD_DIR).glob(f"{job_id}_*"))
         assert len(stored) == 1 and stored[0].read_bytes() == pdf
-        assert stored[0].name == f"{job_id}_City_Care_bill_Dec_.pdf"
+        assert stored[0].name == f"{job_id}_City_Care_bill_Dec.pdf"
 
         outcome = await process_audit_job({"redis": redis_client}, job_id)
         assert outcome["status"] == "COMPLETED", outcome
@@ -802,11 +802,11 @@ class TestApiEndToEnd:
         assert outcome["status"] == "FAILED"
         report = (await client.get(f"/api/v1/jobs/{job_id}")).json()
         assert report["status"] == "FAILED"
-        assert "no billed line items" in report["error_message"]
+        assert "No billable line items" in report["error_message"]
         assert report["line_items"] == [] and report["line_verdicts"] == []
         replay = sse_events((await client.get(f"/api/v1/jobs/{job_id}/events")).text)
         assert replay[0]["status"] == "FAILED"
-        assert "no billed line items" in replay[0]["error_message"]
+        assert "No billable line items" in replay[0]["error_message"]
 
     async def test_reprocessing_is_idempotent(
         self, client: AsyncClient, redis_client: Redis

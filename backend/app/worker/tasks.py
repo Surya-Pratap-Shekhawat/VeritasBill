@@ -12,37 +12,106 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sys
 import uuid
 from collections.abc import Callable
 from typing import Any, Final
 
 from arq.connections import RedisSettings
+from pydantic import ValidationError
 from sqlalchemy import delete, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
 from app.forensics.engine import ForensicsEngine
 from app.models.forensics import AuditFinding, AuditJob, ExtractedLineItem, JobStatus
-from app.schemas.contracts import DocumentExtractionResult, ForensicAuditResult, ResolvedLineItem
+from app.schemas.contracts import (
+    DocumentExtractionResult,
+    ForensicAuditResult,
+    ResolvedLineItem,
+    sanitize_text,
+)
 from app.services.embeddings import get_embedding_service
 from app.services.entity_resolver import EntityResolver
 from app.services.llm_extractor import ExtractionError, describe_mode, extract_structured_bill
-from app.services.ocr_pipeline import extract_document_blocks
+from app.services.ocr_pipeline import (
+    MAX_PAGES,
+    NO_TEXT_MESSAGE,
+    DocumentError,
+    extract_document_blocks,
+)
 from app.worker.progress import publish_progress
 
 logger = logging.getLogger("veritas.worker")
 
 ERROR_MESSAGE_MAX: Final = 1000
+VENDOR_NAME_MAX: Final = 255  # AuditJob.vendor_name
+INVOICE_NUMBER_MAX: Final = 128  # AuditJob.invoice_number
+CITATION_MAX: Final = 255  # AuditFinding.citation
+EXPLANATION_MAX: Final = 4000
 PROCESSING: Final = JobStatus.PROCESSING.value
 COMPLETED: Final = JobStatus.COMPLETED.value
 FAILED: Final = JobStatus.FAILED.value
 
 
+_PYDANTIC_URL_RE: Final = re.compile(r"\s*For further information visit https?://\S+", re.I)
+_URL_RE: Final = re.compile(r"https?://\S+")
+_GENERIC_FAILURE: Final = "An unexpected error interrupted the audit. Please try again."
+
+
+def user_error_message(exc: BaseException) -> str:
+    """A short, plain-English failure message for the job record and the UI.
+
+    Only our own user-facing errors (`ExtractionError`, `DocumentError`) pass their text
+    through; anything else maps to a fixed sentence. Tracebacks, SQL and validator URLs never
+    reach the client: the full traceback is logged by the caller.
+    """
+    if isinstance(exc, ExtractionError | DocumentError):
+        text = _URL_RE.sub("", _PYDANTIC_URL_RE.sub("", str(exc)))
+        text = sanitize_text(text, ERROR_MESSAGE_MAX)
+        return text or _GENERIC_FAILURE
+    if isinstance(exc, ValidationError):
+        return (
+            "The line items on this bill could not be read reliably. Please upload a clearer "
+            "copy of the itemized bill."
+        )
+    if isinstance(exc, FileNotFoundError):
+        return "The uploaded file is no longer available. Please upload it again."
+    if isinstance(exc, TimeoutError | asyncio.CancelledError):
+        return "The audit took too long and was stopped. Please try again."
+    if isinstance(exc, SQLAlchemyError):
+        return "A database error interrupted the audit. Please try again."
+    if isinstance(exc, MemoryError):
+        return "This document is too large to process. Please upload a smaller file."
+    return _GENERIC_FAILURE
+
+
+async def _record_failure(
+    redis: Any,
+    session_factory: Callable[[], AsyncSession],
+    job_id: uuid.UUID,
+    message: str,
+) -> None:
+    """Mark the job FAILED from a fresh session (the failing one may be unusable)."""
+    try:
+        async with session_factory() as fresh:
+            await publish_progress(
+                redis, fresh, job_id, FAILED, "FAILED", 100, "Audit failed", error_message=message
+            )
+    except Exception:
+        logger.exception("could not record failure of job %s", job_id)
+
+
 async def process_audit_job(ctx: dict[str, Any], job_id_str: str) -> dict[str, Any]:
     """Run the full audit pipeline for one job. Never raises: failures are persisted."""
-    job_id = uuid.UUID(job_id_str)
+    try:
+        job_id = uuid.UUID(job_id_str)
+    except (TypeError, ValueError):
+        logger.error("ignoring audit task with an invalid job id %r", job_id_str)
+        return {"job_id": str(job_id_str), "status": "INVALID"}
     redis = ctx.get("redis")
     session_factory: Callable[[], AsyncSession] = ctx.get("session_factory", AsyncSessionLocal)
     resolver: EntityResolver = ctx.get("resolver") or EntityResolver()
@@ -61,12 +130,17 @@ async def process_audit_job(ctx: dict[str, Any], job_id_str: str) -> dict[str, A
             )
             total_pages, blocks = await asyncio.to_thread(extract_document_blocks, file_path)
             if not blocks:
-                raise ExtractionError("no readable text was found in the document")
+                raise ExtractionError(NO_TEXT_MESSAGE)
 
+            read_pages = min(total_pages, MAX_PAGES)
+            pages_note = (
+                f"read the first {MAX_PAGES} of {total_pages} pages"
+                if total_pages > MAX_PAGES
+                else f"{read_pages} page(s)"
+            )
             await publish_progress(
                 redis, db, job_id, PROCESSING, "STRUCTURED_PARSING", 40,
-                f"{len(blocks)} text regions on {total_pages} page(s); parsing with "
-                f"{describe_mode()}",
+                f"{len(blocks)} text regions, {pages_note}; parsing with {describe_mode()}",
             )
             extraction = await extract_structured_bill(blocks)
 
@@ -86,14 +160,21 @@ async def process_audit_job(ctx: dict[str, Any], job_id_str: str) -> dict[str, A
                 else extraction.admission_days
             )
             result = forensics.audit(
-                resolved, extraction.stated_grand_total, admission_days, currency
+                resolved,
+                extraction.stated_grand_total,
+                admission_days,
+                currency,
+                invoice_date=extraction.invoice_date,
             )
 
             await persist_audit(db, job_id, extraction, resolved, result, admission_days)
+            completed_note = f"{len(result.findings)} finding(s); overcharge {currency} " + (
+                f"{result.total_overcharge:,.2f}"
+            )
+            if total_pages > MAX_PAGES:
+                completed_note += f"; only the first {MAX_PAGES} of {total_pages} pages were read"
             await publish_progress(
-                redis, db, job_id, COMPLETED, "COMPLETED", 100,
-                f"{len(result.findings)} finding(s); overcharge {currency} "
-                f"{result.total_overcharge:,.2f}",
+                redis, db, job_id, COMPLETED, "COMPLETED", 100, completed_note
             )
             return {
                 "job_id": job_id_str,
@@ -101,17 +182,24 @@ async def process_audit_job(ctx: dict[str, Any], job_id_str: str) -> dict[str, A
                 "findings": len(result.findings),
                 "total_overcharge": str(result.total_overcharge),
             }
+        except asyncio.CancelledError as exc:  # ARQ job timeout or worker shutdown
+            logger.warning("audit job %s was cancelled", job_id)
+            await _safe_rollback(db)
+            await _record_failure(redis, session_factory, job_id, user_error_message(exc))
+            raise
         except Exception as exc:
             logger.exception("audit job %s failed", job_id)
-            message = (str(exc) or exc.__class__.__name__)[:ERROR_MESSAGE_MAX]
-            try:
-                await db.rollback()
-                await publish_progress(
-                    redis, db, job_id, FAILED, "FAILED", 100, "Audit failed", error_message=message
-                )
-            except Exception:
-                logger.exception("could not record failure of job %s", job_id)
+            message = user_error_message(exc)
+            await _safe_rollback(db)
+            await _record_failure(redis, session_factory, job_id, message)
             return {"job_id": job_id_str, "status": FAILED, "error": message}
+
+
+async def _safe_rollback(db: AsyncSession) -> None:
+    try:
+        await db.rollback()
+    except Exception:
+        logger.exception("rollback failed")
 
 
 async def persist_audit(
@@ -137,7 +225,7 @@ async def persist_audit(
                 job_id=job_id,
                 line_number=item.line_number,
                 page_number=item.page_number,
-                raw_description=item.raw_description,
+                raw_description=item.raw_description[:2000],
                 quantity=item.quantity,
                 unit_price=item.unit_price,
                 tax_rate_applied=item.tax_rate_applied,
@@ -165,8 +253,8 @@ async def persist_audit(
             billed_amount=finding.billed_amount,
             fair_amount=finding.fair_amount,
             overcharge_delta=finding.overcharge_delta,
-            explanation=finding.explanation,
-            citation=finding.citation,
+            explanation=finding.explanation[:EXPLANATION_MAX],
+            citation=sanitize_text(finding.citation, CITATION_MAX),
         )
         for finding in result.findings
     )
@@ -175,8 +263,8 @@ async def persist_audit(
         update(AuditJob)
         .where(AuditJob.id == job_id)
         .values(
-            vendor_name=extraction.vendor_name,
-            invoice_number=extraction.invoice_number,
+            vendor_name=sanitize_text(extraction.vendor_name, VENDOR_NAME_MAX),
+            invoice_number=sanitize_text(extraction.invoice_number, INVOICE_NUMBER_MAX),
             invoice_date=extraction.invoice_date,
             admission_days=admission_days,
             stated_grand_total=extraction.stated_grand_total,
@@ -225,6 +313,6 @@ class WorkerSettings:
     on_shutdown = on_shutdown
     max_jobs = 4
     job_timeout = 180
-    max_tries = 1  # failures are recorded on the job; re-run with a forced re-upload
+    max_tries = 1  # failures are recorded on the job; POST /jobs/{id}/retry re-runs it
     # Windows event loops have no add_signal_handler; ARQ must not install handlers there.
     handle_signals = sys.platform != "win32"

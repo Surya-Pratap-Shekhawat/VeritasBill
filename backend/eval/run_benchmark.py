@@ -631,7 +631,11 @@ async def run_document(
         async with AsyncSessionLocal() as db:
             resolved = await resolver.resolve_batch(db, extraction.items)
         audit = forensics.audit(
-            resolved, extraction.stated_grand_total, extraction.admission_days, extraction.currency
+            resolved,
+            extraction.stated_grand_total,
+            extraction.admission_days,
+            extraction.currency,
+            invoice_date=extraction.invoice_date,
         )
     except Exception as exc:
         result.latency_ns = time.perf_counter_ns() - start

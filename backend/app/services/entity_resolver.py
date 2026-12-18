@@ -144,7 +144,26 @@ class HybridOutcome:
 # --------------------------------------------------------------------------------------
 
 
+QUERY_MAX_CHARS: Final = 500
+
+
+def _finite_similarity(value: object) -> Decimal | None:
+    """A similarity from SQL as a finite Decimal in [-1, 1], or None (NULL, NaN, garbage).
+
+    pgvector returns NaN for a zero vector; a NaN Decimal raises on every comparison."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (ArithmeticError, ValueError, TypeError):
+        return None
+    if not number.is_finite():
+        return None
+    return max(Decimal(-1), min(_ONE, number))
+
+
 def prepare_query(raw_description: str) -> PreparedQuery:
+    raw_description = (raw_description or "")[:QUERY_MAX_CHARS]
     cleaned = clean_description(raw_description)
     expanded = expand_domain_abbreviations(raw_description)
     keys = {normalize_match_key(s) for s in (raw_description, cleaned, expanded)}
@@ -381,13 +400,23 @@ class EntityResolver:
     ) -> HybridOutcome:
         candidates: dict[uuid.UUID, Candidate] = {}
 
-        for rank, (ref, similarity) in enumerate(await self._lexical(db, query), start=1):
+        lexical = [
+            (ref, sim)
+            for ref, raw in await self._lexical(db, query)
+            if (sim := _finite_similarity(raw)) is not None
+        ]
+        for rank, (ref, similarity) in enumerate(lexical, start=1):
             cand = candidates.setdefault(ref.id, Candidate(reference=ref))
-            cand.lexical_rank, cand.lexical_similarity = rank, Decimal(similarity)
+            cand.lexical_rank, cand.lexical_similarity = rank, similarity
 
-        for rank, (ref, similarity) in enumerate(await self._semantic(db, vector), start=1):
+        semantic = [
+            (ref, sim)
+            for ref, raw in await self._semantic(db, vector)
+            if (sim := _finite_similarity(raw)) is not None
+        ]
+        for rank, (ref, similarity) in enumerate(semantic, start=1):
             cand = candidates.setdefault(ref.id, Candidate(reference=ref))
-            cand.vector_rank, cand.vector_similarity = rank, Decimal(similarity)
+            cand.vector_rank, cand.vector_similarity = rank, similarity
 
         ranked = score_candidates(list(candidates.values()), query.dosages, category_hint)
         best = ranked[0] if ranked else None

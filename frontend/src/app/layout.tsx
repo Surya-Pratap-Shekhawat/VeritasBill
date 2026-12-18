@@ -17,14 +17,13 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "VeritasBill — Forensic Bill Audit Workstation",
-  description:
-    "Deterministic forensic audit of itemized hospital, pharmacy and auto-repair bills.",
+  title: "VeritasBill — Bill Audit Workstation",
+  description: "Line-by-line audit of itemized hospital, pharmacy and auto-repair bills against scheduled ceiling rates.",
   robots: { index: false, follow: false },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#09090B",
+  themeColor: "#0D0D0F",
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
@@ -33,9 +32,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} dark`}>
-      <body className="h-screen overflow-hidden bg-canvas font-sans text-zinc-200 antialiased">
-        {children}
-      </body>
+      <body className="h-screen overflow-hidden bg-canvas font-sans text-fg antialiased">{children}</body>
     </html>
   );
 }

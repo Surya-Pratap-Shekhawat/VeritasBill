@@ -352,11 +352,11 @@ DIAGNOSTIC_SAMPLE: Final = BillSpec(
         L("Lipid Profile", 1, "200.00", sku="DX-LIPID", tax_rate="0"),
         L(
             "Disposable Syringe 5ml with Needle", 4, "8.00",
-            sku="CN-SYRINGE-5ML", tax_rate="12", rules=[_U],
+            sku="CN-SYRINGE-5ML", tax_rate="5", rules=[_U],
         ),
         L(
             "Surgical Gauze Swab Sterile Pack", 2, "25.00",
-            sku="CN-GAUZE-STERILE", tax_rate="12", rules=[_U],
+            sku="CN-GAUZE-STERILE", tax_rate="5", rules=[_U],
         ),
         L(
             "Thyroid Profile (T3 T4 TSH)", 1, "250.00",

@@ -72,10 +72,45 @@ export function isPositive(value: DecimalString | null | undefined): boolean {
   return scaled !== null && scaled > 0n;
 }
 
-export function isZero(value: DecimalString | null | undefined): boolean {
-  if (value == null) return true;
-  const scaled = toScaled(value, 2);
-  return scaled === null || scaled === 0n;
+/** A scaled integer back to a plain decimal string: `fromScaled(-1205n, 2) === "-12.05"`. */
+export function fromScaled(value: bigint, scale: number): DecimalString {
+  const negative = value < 0n;
+  const magnitude = negative ? -value : value;
+  if (scale === 0) return `${negative ? "-" : ""}${magnitude}`;
+  const base = 10n ** BigInt(scale);
+  const fraction = (magnitude % base).toString().padStart(scale, "0");
+  return `${negative ? "-" : ""}${magnitude / base}.${fraction}`;
+}
+
+/** Exact money sum (2 places, inputs rounded HALF_UP first, as the backend stores them). */
+export function sumMoney(values: ReadonlyArray<DecimalString | null | undefined>): DecimalString {
+  let total = 0n;
+  for (const value of values) total += value == null ? 0n : (toScaled(value, 2) ?? 0n);
+  return fromScaled(total, 2);
+}
+
+/** Exact `a − b` in money precision. */
+export function subtractMoney(a: DecimalString, b: DecimalString): DecimalString {
+  return fromScaled((toScaled(a, 2) ?? 0n) - (toScaled(b, 2) ?? 0n), 2);
+}
+
+/**
+ * `part / whole` in basis points (0–10000), ROUND_HALF_UP, computed in BigInt.
+ * The result is a layout quantity (bar widths, "61.07 %" labels), never money.
+ */
+export function basisPoints(part: DecimalString, whole: DecimalString): number {
+  const p = toScaled(part, 2) ?? 0n;
+  const w = toScaled(whole, 2) ?? 0n;
+  if (w <= 0n || p <= 0n) return 0;
+  const scaled = (p * 20000n + w) / (2n * w);
+  return Number(scaled > 10000n ? 10000n : scaled);
+}
+
+/** Basis points as a one-decimal percentage, rounded half-up: `6107 -> "61.1%"`. */
+export function formatBasisPoints(bp: number): string {
+  const safe = Math.max(0, Math.min(10000, Math.round(bp)));
+  const tenths = Math.floor((safe + 5) / 10);
+  return `${Math.floor(tenths / 10)}.${tenths % 10}%`;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -138,23 +173,34 @@ export function formatMoney(
 ): string {
   if (value == null || value === "") return PLACEHOLDER;
   const scaled = toScaled(value, 2);
-  if (scaled === null) return value;
+  if (scaled === null) return PLACEHOLDER; // "NaN", "Infinity", garbage
   const negative = scaled < 0n;
   const magnitude = negative ? -scaled : scaled;
-  const code = currency.toUpperCase();
+  const code = (currency || "INR").toUpperCase();
   const [whole, fraction] = splitScaled(magnitude, 2, code === "INR");
   const sign = negative ? "−" : options.signed && magnitude > 0n ? "+" : "";
   const symbol = options.bare ? "" : currencySymbol(code);
   return `${sign}${symbol}${whole}.${fraction}`;
 }
 
+/** Money rounded HALF_UP to whole units: `formatMoneyWhole("11845.20", "INR") === "₹11,845"`. */
+export function formatMoneyWhole(value: DecimalString | null | undefined, currency = "INR"): string {
+  if (value == null || value === "") return PLACEHOLDER;
+  const scaled = toScaled(value, 0);
+  if (scaled === null) return PLACEHOLDER; // "NaN", "Infinity", garbage
+  const negative = scaled < 0n;
+  const code = (currency || "INR").toUpperCase();
+  const [whole] = splitScaled(negative ? -scaled : scaled, 0, code === "INR");
+  return `${negative ? "−" : ""}${currencySymbol(code)}${whole}`;
+}
+
 /** `"10.000" -> "10"`, `"1.500" -> "1.5"`, `"1200.250" -> "1,200.25"`. */
 export function formatQuantity(value: DecimalString | null | undefined): string {
   if (value == null || value === "") return PLACEHOLDER;
   const parsed = parseDecimal(value);
-  if (!parsed) return value;
+  if (!parsed) return PLACEHOLDER;
   const scaled = toScaled(value, 3);
-  if (scaled === null) return value;
+  if (scaled === null) return PLACEHOLDER; // "NaN", "Infinity", garbage
   const negative = scaled < 0n;
   const [whole, fraction] = splitScaled(negative ? -scaled : scaled, 3, false);
   const trimmed = fraction.replace(/0+$/, "");
@@ -165,7 +211,7 @@ export function formatQuantity(value: DecimalString | null | undefined): string 
 export function formatPercent(value: DecimalString | null | undefined): string {
   if (value == null || value === "") return PLACEHOLDER;
   const scaled = toScaled(value, 2);
-  if (scaled === null) return value;
+  if (scaled === null) return PLACEHOLDER; // "NaN", "Infinity", garbage
   const negative = scaled < 0n;
   const [whole, fraction] = splitScaled(negative ? -scaled : scaled, 2, false);
   const trimmed = fraction.replace(/0+$/, "");
@@ -176,21 +222,9 @@ export function formatPercent(value: DecimalString | null | undefined): string {
 export function formatConfidence(value: DecimalString | null | undefined): string {
   if (value == null || value === "") return PLACEHOLDER;
   const tenthsOfPercent = toScaled(value, 3); // 0.9876 -> 988 (= 98.8%)
-  if (tenthsOfPercent === null) return value;
+  if (tenthsOfPercent === null) return PLACEHOLDER;
   const magnitude = tenthsOfPercent < 0n ? -tenthsOfPercent : tenthsOfPercent;
   return `${magnitude / 10n}.${magnitude % 10n}%`;
-}
-
-export type ConfidenceBand = "high" | "medium" | "low" | "none";
-
-/** Thresholds follow the resolver: 0.55 is the acceptance floor. */
-export function confidenceBand(value: DecimalString | null | undefined): ConfidenceBand {
-  if (value == null) return "none";
-  const scaled = toScaled(value, 4);
-  if (scaled === null) return "none";
-  if (scaled >= 8500n) return "high";
-  if (scaled >= 7000n) return "medium";
-  return "low";
 }
 
 /** Confidence as an integer 0–100 for meter widths (presentation only, not money). */
@@ -234,7 +268,7 @@ export function formatRelativeTime(value: string | null | undefined, now = Date.
 
 /** Milliseconds as `MM:SS.t`. */
 export function formatElapsed(ms: number): string {
-  const safe = Math.max(0, Math.floor(ms));
+  const safe = Number.isFinite(ms) ? Math.max(0, Math.floor(ms)) : 0;
   const minutes = Math.floor(safe / 60_000);
   const seconds = Math.floor((safe % 60_000) / 1000);
   const tenths = Math.floor((safe % 1000) / 100);
@@ -242,6 +276,7 @@ export function formatElapsed(ms: number): string {
 }
 
 export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return PLACEHOLDER;
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
@@ -255,6 +290,58 @@ export function shortId(id: string): string {
 export function humanizeCode(code: string): string {
   const words = code.toLowerCase().split("_").filter(Boolean).join(" ");
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : code;
+}
+
+/** Plain-English resolver tier: exact SKU, alias, or the fuzzy + semantic (hybrid) tier. */
+export function matchMethodLabel(method: string | null | undefined): string {
+  switch (method) {
+    case "EXACT_SKU":
+      return "Exact match";
+    case "ALIAS":
+      return "Alias match";
+    case "TRIGRAM":
+    case "VECTOR":
+      return "Fuzzy + semantic";
+    case "LLM_ASSISTED":
+      return "Model-assisted";
+    case "MANUAL":
+      return "Manual";
+    default:
+      return "Not in schedule";
+  }
+}
+
+const RULE_LABELS: Readonly<Record<string, string>> = {
+  PRICE_CEILING_EXCEEDED: "Above ceiling price",
+  PRICE_ABOVE_CEILING: "Above ceiling price",
+  DUPLICATE_CHARGE: "Duplicate charge",
+  DURATION_ANOMALY: "Billed days exceed stay",
+  ARITHMETIC_MISMATCH: "Line arithmetic error",
+  LINE_ARITHMETIC_MISMATCH: "Line arithmetic error",
+  GRAND_TOTAL_MISMATCH: "Grand total mismatch",
+  TAX_SLAB_VIOLATION: "Wrong GST slab",
+  TAX_RATE_MISMATCH: "Wrong GST slab",
+  TAX_AMOUNT_MISMATCH: "Tax amount error",
+  UNBUNDLED_CONSUMABLE: "Unbundled consumable",
+};
+
+/** `"PRICE_CEILING_EXCEEDED" -> "Above ceiling price"`. */
+export function ruleLabel(code: string): string {
+  return RULE_LABELS[code] ?? humanizeCode(code);
+}
+
+/** Regulatory source code as readable text: `"NPPA_DPCO_2025" -> "NPPA DPCO 2025"`. */
+export function sourceLabel(code: string | null | undefined): string {
+  return code ? code.replace(/_/g, " ") : PLACEHOLDER;
+}
+
+/**
+ * Vendor names printed in capitals ("KESTREL CARE HOSPITAL") read as title case in the UI.
+ * Mixed-case names are left exactly as printed.
+ */
+export function displayName(value: string): string {
+  if (value !== value.toUpperCase() || !/[A-Z]/.test(value)) return value;
+  return value.toLowerCase().replace(/(^|[\s(\/&-])([a-z])/g, (_, lead: string, letter: string) => lead + letter.toUpperCase());
 }
 
 export function padLine(lineNumber: number): string {
@@ -277,36 +364,36 @@ export interface Tone {
 
 export const VERDICT_TONES: Record<VerdictStatus, Tone> = {
   CRITICAL: {
-    label: "Overcharge",
-    hex: "#EF4444",
+    label: "Critical",
+    hex: "#E5484D",
     text: "text-critical",
-    bg: "bg-critical/10",
-    border: "border-critical/40",
+    bg: "bg-critical-soft",
+    border: "border-critical-line",
     dot: "bg-critical",
   },
   WARNING: {
     label: "Warning",
-    hex: "#F59E0B",
+    hex: "#E5A00D",
     text: "text-warning",
-    bg: "bg-warning/10",
-    border: "border-warning/40",
+    bg: "bg-warning-soft",
+    border: "border-warning-line",
     dot: "bg-warning",
   },
   VERIFIED: {
-    label: "Verified",
-    hex: "#10B981",
+    label: "Fair",
+    hex: "#30A46C",
     text: "text-verified",
-    bg: "bg-verified/10",
-    border: "border-verified/40",
+    bg: "bg-verified-soft",
+    border: "border-verified-line",
     dot: "bg-verified",
   },
   UNMATCHED: {
-    label: "Unmatched",
-    hex: "#71717A",
-    text: "text-zinc-400",
-    bg: "bg-zinc-500/10",
-    border: "border-zinc-600/60",
-    dot: "bg-unmatched",
+    label: "Unlisted",
+    hex: "#A1A1AA",
+    text: "text-fg-2",
+    bg: "bg-neutral-soft",
+    border: "border-line",
+    dot: "bg-neutral",
   },
 };
 

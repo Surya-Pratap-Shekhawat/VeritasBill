@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
+from datetime import date
 from decimal import Decimal
 
 from app.forensics.rules import (
@@ -35,6 +36,7 @@ from app.forensics.rules import (
     check_unbundled_consumables,
     line_key,
     money,
+    statutory_tax_rate,
 )
 from app.models.forensics import RuleCode, Severity
 from app.schemas.contracts import (
@@ -58,14 +60,17 @@ class ForensicsEngine:
         stated_grand_total: Decimal | None = None,
         admission_days: int | None = None,
         currency: str = "INR",
+        *,
+        invoice_date: date | None = None,
     ) -> ForensicAuditResult:
+        """Audit a bill. `invoice_date` selects the GST slabs in force on that date."""
         items = list(items)
         self._validate(items)
 
         findings: list[RuleFindingOut] = [
             *check_arithmetic_mismatches(items, currency),
             *check_price_ceilings(items, currency),
-            *check_tax_slabs(items, currency),
+            *check_tax_slabs(items, currency, invoice_date),
             *check_unbundled_consumables(items, admission_days, currency),
             *check_duplicate_charges(items, currency),
             *check_duration_anomalies(items, admission_days, currency),
@@ -81,7 +86,8 @@ class ForensicsEngine:
         excess_days = {line_key(a.item): a.excess_days for a in allocations}
 
         verdicts = [
-            self._verdict(item, by_line.get(line_key(item), []), excess_days) for item in items
+            self._verdict(item, by_line.get(line_key(item), []), excess_days, invoice_date)
+            for item in items
         ]
 
         line_items_billed = sum((v.billed_line_total for v in verdicts), ZERO)
@@ -126,9 +132,10 @@ class ForensicsEngine:
         item: ResolvedLineItem,
         line_findings: list[RuleFindingOut],
         excess_days: dict[tuple[int, int], Decimal],
+        invoice_date: date | None = None,
     ) -> LineAuditVerdict:
         codes = {f.rule_code for f in line_findings}
-        fair = self._fair_line_total(item, codes, line_findings, excess_days)
+        fair = self._fair_line_total(item, codes, line_findings, excess_days, invoice_date)
         severities = {f.severity for f in line_findings}
         if Severity.CRITICAL in severities:
             status = "CRITICAL"
@@ -154,6 +161,7 @@ class ForensicsEngine:
         codes: set[RuleCode],
         line_findings: list[RuleFindingOut],
         excess_days: dict[tuple[int, int], Decimal],
+        invoice_date: date | None = None,
     ) -> Decimal:
         if not line_findings:
             return item.line_total
@@ -164,13 +172,16 @@ class ForensicsEngine:
                 f.fair_amount for f in line_findings if f.rule_code == RuleCode.ARITHMETIC_MISMATCH
             ]
             return self._clamp(min([item.line_total, *arithmetic]), item.line_total)
-        return self._clamp(self._recompute_matched(item, codes, excess_days), item.line_total)
+        return self._clamp(
+            self._recompute_matched(item, codes, excess_days, invoice_date), item.line_total
+        )
 
     @staticmethod
     def _recompute_matched(
         item: ResolvedLineItem,
         codes: set[RuleCode],
         excess_days: dict[tuple[int, int], Decimal],
+        invoice_date: date | None = None,
     ) -> Decimal:
         """fair quantity x fair unit price, plus tax at the lower of applied and statutory rate."""
         ceiling = ceiling_for(item)
@@ -179,7 +190,7 @@ class ForensicsEngine:
         fair_gross = money(fair_qty * fair_unit)
 
         applied = applied_tax_rate(item)
-        expected = item.expected_tax_rate
+        expected = statutory_tax_rate(item, invoice_date)
         if applied is None:
             return fair_gross
         fair_rate = min(applied, expected) if expected is not None else applied
@@ -208,6 +219,10 @@ def run_forensic_audit(
     stated_grand_total: Decimal | None = None,
     admission_days: int | None = None,
     currency: str = "INR",
+    *,
+    invoice_date: date | None = None,
 ) -> ForensicAuditResult:
     """Convenience wrapper around `ForensicsEngine().audit`."""
-    return ForensicsEngine().audit(items, stated_grand_total, admission_days, currency)
+    return ForensicsEngine().audit(
+        items, stated_grand_total, admission_days, currency, invoice_date=invoice_date
+    )

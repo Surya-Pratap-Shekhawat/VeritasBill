@@ -48,7 +48,11 @@ def recompute_verdicts(job: AuditJob, items: list[ResolvedLineItem]) -> list[Lin
         return []
     try:
         result = ForensicsEngine().audit(
-            items, job.stated_grand_total, job.admission_days, job.currency
+            items,
+            job.stated_grand_total,
+            job.admission_days,
+            job.currency,
+            invoice_date=job.invoice_date,
         )
     except ValueError:
         logger.exception("could not recompute verdicts for job %s", job.id)

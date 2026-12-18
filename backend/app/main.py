@@ -11,7 +11,10 @@ from typing import Any
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -53,6 +56,27 @@ app.add_middleware(
 )
 app.include_router(jobs_router)
 app.include_router(reference_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 with `{loc, msg, type}` per problem: no echoed input, no validator URLs."""
+    issues = [
+        {"loc": list(err.get("loc", ())), "msg": str(err.get("msg", "invalid")),
+         "type": str(err.get("type", "value_error"))}
+        for err in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(issues)})
+
+
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Any unexpected error: log the traceback, answer with a plain JSON 500."""
+    logger.exception("unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An unexpected server error occurred. Please try again."},
+    )
 
 
 @app.get("/api/v1/health", tags=["health"])

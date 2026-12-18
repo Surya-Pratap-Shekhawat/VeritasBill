@@ -17,33 +17,33 @@ import { CaseSidebar } from "@/components/CaseSidebar";
 import { CommandPalette } from "@/components/CommandPalette";
 import { DisputeDossierDrawer } from "@/components/DisputeDossierDrawer";
 import { DocumentInspector } from "@/components/DocumentInspector";
+import { HowItWorksModal } from "@/components/HowItWorksModal";
 import { LineForensicDrawer, type DrawerSubject } from "@/components/LineForensicDrawer";
 import { PipelineTelemetry, telemetryEntry, type TelemetryLogEntry } from "@/components/PipelineTelemetry";
 import { ReferenceScheduleView } from "@/components/ReferenceScheduleView";
+import { StatusBar, type HealthState } from "@/components/StatusBar";
 import { TopCommandBar, type WorkspaceMode } from "@/components/TopCommandBar";
 import { UploadDropzone } from "@/components/UploadDropzone";
 import {
   ApiError,
   createSampleJob,
   deleteJob,
-  fetchOriginalFile,
   getHealth,
   getJobReport,
   listJobs,
+  retryJob,
   STAGE_PROGRESS,
   subscribeToJobEvents,
-  uploadBill,
   type ProgressTransport,
 } from "@/lib/api";
-import { shortId } from "@/lib/format";
-import { SAMPLE_CASES } from "@/lib/samples";
+import { displayName, shortId } from "@/lib/format";
 import { buildLedgerRows, documentLevelFindings, type Selection } from "@/lib/ledger";
+import { SAMPLE_CASES } from "@/lib/samples";
 import { DESKTOP_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 import { cn, isEditableTarget } from "@/lib/utils";
 import {
   isTerminal,
   type AuditReportResponse,
-  type HealthResponse,
   type JobProgressEvent,
   type JobSummary,
   type JobUploadResponse,
@@ -53,9 +53,10 @@ import {
 const SPLIT_STORAGE_KEY = "veritas.split-ratio.v1";
 const SPLIT_MIN = 0.28;
 const SPLIT_MAX = 0.72;
-const SPLIT_DEFAULT = 0.44;
+const SPLIT_DEFAULT = 0.4;
 const SPLIT_KEY_STEP = 0.02;
 const LIST_REFRESH_MS = 4000;
+const HEALTH_REFRESH_MS = 30_000;
 const NOTICE_MS = 6000;
 const LIVE_STAGES: ReadonlySet<string> = new Set([
   "OCR_EXTRACTION",
@@ -64,7 +65,7 @@ const LIVE_STAGES: ReadonlySet<string> = new Set([
   "FORENSIC_AUDIT",
 ]);
 
-type MobileTab = "document" | "ledger" | "proof";
+type MobileTab = "document" | "ledger";
 
 function clampSplit(value: number): number {
   return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, value));
@@ -81,7 +82,7 @@ function isAbort(error: unknown): boolean {
 export default function WorkstationPage() {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
 
-  // Case history
+  // History
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [jobsLoading, setJobsLoading] = useState(true);
   const [jobsError, setJobsError] = useState<string | null>(null);
@@ -90,7 +91,6 @@ export default function WorkstationPage() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [report, setReport] = useState<AuditReportResponse | null>(null);
-  const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
 
   // Live pipeline progress
@@ -106,13 +106,12 @@ export default function WorkstationPage() {
   const visibleRowsRef = useRef<string[]>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Workstation chrome
+  // Chrome
   const [mode, setMode] = useState<WorkspaceMode>("audit");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [dossierOpen, setDossierOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [mobileTab, setMobileTab] = useState<MobileTab>("ledger");
   const [split, setSplit] = useState(SPLIT_DEFAULT);
@@ -120,8 +119,7 @@ export default function WorkstationPage() {
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [healthDown, setHealthDown] = useState(false);
+  const [health, setHealth] = useState<HealthState>({ kind: "checking" });
 
   // ----------------------------------------------------------------------- bootstrap
 
@@ -136,18 +134,33 @@ export default function WorkstationPage() {
       setSplit(splitValueRef.current);
     }
     if (!window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen(false);
-
-    const controller = new AbortController();
-    getHealth(controller.signal)
-      .then((result) => {
-        setHealth(result);
-        setHealthDown(result.status !== "ok");
-      })
-      .catch((error: unknown) => {
-        if (!isAbort(error)) setHealthDown(true);
-      });
-    return () => controller.abort();
   }, []);
+
+  // Shrinking a desktop window below the breakpoint turns the sidebar into an overlay: close it.
+  const wasDesktopRef = useRef(isDesktop);
+  useEffect(() => {
+    if (wasDesktopRef.current && !isDesktop) setSidebarOpen(false);
+    wasDesktopRef.current = isDesktop;
+  }, [isDesktop]);
+
+  const checkHealth = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const result = await getHealth(signal);
+      setHealth({ kind: result.status === "ok" ? "ok" : "degraded", health: result });
+    } catch (error) {
+      if (!isAbort(error)) setHealth({ kind: "offline" });
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void checkHealth(controller.signal);
+    const timer = setInterval(() => void checkHealth(), HEALTH_REFRESH_MS);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [checkHealth]);
 
   // Deep link: ?case=<job id>&view=reference
   useEffect(() => {
@@ -165,7 +178,7 @@ export default function WorkstationPage() {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  // ----------------------------------------------------------------------- case list
+  // ----------------------------------------------------------------------- history
 
   const refreshJobs = useCallback(async (quiet = false) => {
     if (!quiet) setJobsLoading(true);
@@ -173,7 +186,7 @@ export default function WorkstationPage() {
       setJobs(await listJobs());
       setJobsError(null);
     } catch (error) {
-      setJobsError(messageOf(error, "Could not load the case list."));
+      setJobsError(messageOf(error, "Could not load history."));
     } finally {
       setJobsLoading(false);
     }
@@ -202,7 +215,6 @@ export default function WorkstationPage() {
     setReportError(null);
     if (!activeJobId) {
       setReport(null);
-      setReportLoading(false);
       setTransport("closed");
       return;
     }
@@ -211,7 +223,6 @@ export default function WorkstationPage() {
     const controller = new AbortController();
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
-    setReportLoading(true);
     setReport((previous) => (previous?.job_id === jobId ? previous : null));
 
     const loadFinal = async () => {
@@ -228,7 +239,6 @@ export default function WorkstationPage() {
       .then((initial) => {
         if (cancelled) return;
         setReport(initial);
-        setReportLoading(false);
         if (isTerminal(initial.status)) return;
         if (LIVE_STAGES.has(initial.current_stage)) setLastActiveStage(initial.current_stage);
         unsubscribe = subscribeToJobEvents(jobId, {
@@ -249,11 +259,10 @@ export default function WorkstationPage() {
       })
       .catch((error: unknown) => {
         if (cancelled || isAbort(error)) return;
-        setReportLoading(false);
         setReportError(
           error instanceof ApiError && error.status === 404
-            ? "This case no longer exists."
-            : messageOf(error, "Could not load the case."),
+            ? "This audit no longer exists."
+            : messageOf(error, "Could not load the audit."),
         );
       });
 
@@ -302,6 +311,20 @@ export default function WorkstationPage() {
     setDrawerOpen(true);
   }, []);
 
+  /** Step through the ledger in its on-screen (filtered, sorted) order. */
+  const stepRow = useCallback(
+    (step: 1 | -1) => {
+      const ids = visibleRowsRef.current;
+      if (ids.length === 0) return;
+      const current = selectedRowId ? ids.indexOf(selectedRowId) : -1;
+      const nextIndex =
+        current === -1 ? (step > 0 ? 0 : ids.length - 1) : Math.min(ids.length - 1, Math.max(0, current + step));
+      const nextId = ids[nextIndex];
+      if (nextId) selectRow(nextId);
+    },
+    [selectedRowId, selectRow],
+  );
+
   const changePage = useCallback(
     (next: number) => setPage(Math.min(totalPages, Math.max(1, next))),
     [totalPages],
@@ -317,13 +340,18 @@ export default function WorkstationPage() {
     [activeJobId],
   );
 
+  const startNewAudit = useCallback(() => {
+    setPaletteOpen(false);
+    setMode("audit");
+    setActiveJobId(null);
+  }, []);
+
   const handleUploaded = useCallback(
     (response: JobUploadResponse) => {
-      setUploadOpen(false);
       setNotice(
         response.cached
-          ? `Identical bill already audited: opened case ${shortId(response.job_id)}. Tick “Force re-audit” to run it again.`
-          : `Case ${shortId(response.job_id)} queued for audit.`,
+          ? "This exact file was audited before, so its saved result is open. Tick “Skip cache” to run it again."
+          : "Bill uploaded. The audit is running.",
       );
       setMobileTab("ledger");
       openCase(response.job_id);
@@ -332,51 +360,54 @@ export default function WorkstationPage() {
     [openCase, refreshJobs],
   );
 
-  /** Queue a server-rendered sample bill; errors propagate to the launching control. */
+  /** Queue a server-rendered sample invoice; errors propagate to the launching control. */
   const launchSample = useCallback(
     async (preset: SamplePreset) => {
       const response = await createSampleJob(preset);
       const sample = SAMPLE_CASES.find((candidate) => candidate.preset === preset);
-      setUploadOpen(false);
       setMobileTab("ledger");
       openCase(response.job_id);
-      setNotice(`Sample “${sample?.title ?? preset}” queued as case ${shortId(response.job_id)}.`);
+      setNotice(`Sample “${sample?.title ?? preset}” is being audited.`);
       void refreshJobs(true);
     },
     [openCase, refreshJobs],
   );
 
-  const openUpload = useCallback(() => {
-    setPaletteOpen(false);
-    setUploadOpen(true);
-  }, []);
-
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const closeDossier = useCallback(() => setDossierOpen(false), []);
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
 
+  /** Re-run a failed or stalled audit from the stored document (POST /jobs/{id}/retry). */
   const retryActive = useCallback(async () => {
     if (!report) return;
     setRetrying(true);
     try {
-      const file = await fetchOriginalFile(report.job_id, report.filename);
-      const response = await uploadBill(file, {
-        force: true,
-        admissionDays: report.admission_days,
-        currency: report.currency,
-      });
-      handleUploaded(response);
+      const response = await retryJob(report.job_id);
+      setNotice("Running the audit again with the stored document.");
+      openCase(response.job_id);
+      void refreshJobs(true);
     } catch (error) {
-      setNotice(`Retry failed: ${messageOf(error, "unexpected error")}`);
+      if (error instanceof ApiError && (error.status === 404 || error.status === 410)) {
+        // The job or its stored file is gone: the only way forward is a fresh upload.
+        setNotice(
+          error.status === 404
+            ? "This audit no longer exists. Upload the bill again to re-run it."
+            : "The original file is no longer stored. Upload the bill again to re-run it.",
+        );
+        startNewAudit();
+      } else {
+        setNotice(`Retry failed: ${messageOf(error, "unexpected error")}`);
+      }
     } finally {
       setRetrying(false);
     }
-  }, [report, handleUploaded]);
+  }, [report, openCase, refreshJobs, startNewAudit]);
 
   const handleDelete = useCallback(
     async (jobId: string) => {
       try {
         await deleteJob(jobId);
-        setNotice(`Case ${shortId(jobId)} deleted.`);
+        setNotice(`Audit ${shortId(jobId)} deleted.`);
         if (jobId === activeJobId) setActiveJobId(null);
       } catch (error) {
         setNotice(`Delete failed: ${messageOf(error, "unexpected error")}`);
@@ -394,37 +425,24 @@ export default function WorkstationPage() {
       if (event.defaultPrevented) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setUploadOpen(false);
-        setShortcutsOpen(false);
+        setHelpOpen(false);
         setPaletteOpen((open) => !open);
         return;
       }
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      // The palette and the dossier own the keyboard (including Esc) while open.
-      if (paletteOpen || dossierOpen) return;
-      // The quick-reference modal: Esc or ? closes it; nothing reaches the ledger behind it.
-      if (shortcutsOpen) {
-        if (event.key === "Escape" || event.key === "?") {
-          event.preventDefault();
-          setShortcutsOpen(false);
-        }
-        return;
-      }
-      if (uploadOpen) {
-        if (event.key === "Escape") setUploadOpen(false);
-        return;
-      }
+      // Open dialogs own the keyboard (each handles its own Esc).
+      if (paletteOpen || dossierOpen || helpOpen) return;
       if (isEditableTarget(event.target)) return;
 
       switch (event.key) {
         case "?":
           event.preventDefault();
-          setShortcutsOpen((open) => !open);
+          setHelpOpen(true);
           return;
         case "u":
         case "U":
           event.preventDefault();
-          setUploadOpen(true);
+          startNewAudit();
           return;
         case "Escape":
           setSelection(null);
@@ -439,18 +457,11 @@ export default function WorkstationPage() {
           requestAnimationFrame(() => searchInputRef.current?.focus());
           return;
         case "ArrowDown":
-        case "ArrowUp": {
-          const ids = visibleRowsRef.current;
-          if (ids.length === 0) return;
+        case "ArrowUp":
+          if (visibleRowsRef.current.length === 0) return;
           event.preventDefault();
-          const step = event.key === "ArrowDown" ? 1 : -1;
-          const current = selectedRowId ? ids.indexOf(selectedRowId) : -1;
-          const nextIndex =
-            current === -1 ? (step > 0 ? 0 : ids.length - 1) : Math.min(ids.length - 1, Math.max(0, current + step));
-          const nextId = ids[nextIndex];
-          if (nextId) selectRow(nextId);
+          stepRow(event.key === "ArrowDown" ? 1 : -1);
           return;
-        }
         case "[":
           event.preventDefault();
           changePage(page - 1);
@@ -463,19 +474,7 @@ export default function WorkstationPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    uploadOpen,
-    paletteOpen,
-    dossierOpen,
-    mode,
-    shortcutsOpen,
-    completed,
-    isDesktop,
-    selectedRowId,
-    selectRow,
-    changePage,
-    page,
-  ]);
+  }, [paletteOpen, dossierOpen, helpOpen, mode, completed, isDesktop, stepRow, changePage, page, startNewAudit]);
 
   // ----------------------------------------------------------------------- split pane
 
@@ -545,34 +544,36 @@ export default function WorkstationPage() {
         currency={current.currency}
       />
     );
-    const ledger = (
-      <AuditLedgerTable
-        rows={rows}
-        documentFindings={docFindings}
-        currency={current.currency}
-        multiPage={totalPages > 1}
-        selectedRowId={selectedRowId}
-        selectedFindingIndex={selectedFindingIndex}
-        onSelectRow={selectRow}
-        onSelectDocumentFinding={selectDocumentFinding}
-        visibleRowsRef={visibleRowsRef}
-        searchInputRef={searchInputRef}
-      />
-    );
-    const drawer = (fill: boolean) => (
-      <LineForensicDrawer
-        subject={drawerSubject}
-        currency={current.currency}
-        open={drawerOpen}
-        onToggleOpen={() => setDrawerOpen((open) => !open)}
-        onClear={() => setSelection(null)}
-        fill={fill}
-      />
+    const ledgerColumn = (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1">
+          <AuditLedgerTable
+            rows={rows}
+            documentFindings={docFindings}
+            currency={current.currency}
+            multiPage={totalPages > 1}
+            selectedRowId={selectedRowId}
+            selectedFindingIndex={selectedFindingIndex}
+            onSelectRow={selectRow}
+            onSelectDocumentFinding={selectDocumentFinding}
+            visibleRowsRef={visibleRowsRef}
+            searchInputRef={searchInputRef}
+          />
+        </div>
+        <LineForensicDrawer
+          subject={drawerSubject}
+          currency={current.currency}
+          open={drawerOpen}
+          onToggleOpen={() => setDrawerOpen((open) => !open)}
+          onClear={() => setSelection(null)}
+          onStep={stepRow}
+        />
+      </div>
     );
 
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <AuditKpiStrip report={current} rows={rows} onGenerateDossier={() => setDossierOpen(true)} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <AuditKpiStrip report={current} rows={rows} onOpenDispute={() => setDossierOpen(true)} />
 
         {isDesktop ? (
           <div ref={splitContainerRef} className="flex min-h-0 flex-1">
@@ -594,50 +595,46 @@ export default function WorkstationPage() {
               onDoubleClick={() => applySplit(SPLIT_DEFAULT, true)}
               onKeyDown={onSplitKeyDown}
               title="Drag to resize · double-click to reset"
-              className={cn(
-                "relative z-10 w-1 shrink-0 cursor-col-resize touch-none bg-line transition-colors hover:bg-zinc-500 focus-visible:bg-zinc-400 focus-visible:outline-none",
-                dragging && "bg-zinc-300 hover:bg-zinc-300",
-              )}
+              className="group relative z-10 flex w-1 shrink-0 cursor-col-resize touch-none justify-center focus-visible:outline-none"
             >
-              <span className="absolute inset-y-0 -right-1.5 -left-1.5" />
+              <span
+                className={cn(
+                  "h-full w-px bg-white/[0.08] transition-colors group-hover:bg-white/30 group-focus-visible:bg-white/40",
+                  dragging && "bg-white/30",
+                )}
+              />
             </div>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1">{ledger}</div>
-              {drawer(false)}
-            </div>
+            {ledgerColumn}
           </div>
         ) : (
           <>
-            <div className="flex h-9 shrink-0 border-b border-line bg-panel" role="tablist" aria-label="Workstation view">
+            <div className="flex h-9 shrink-0 border-b border-line-subtle bg-chrome" role="tablist" aria-label="Workspace view">
               {(
                 [
                   ["document", "Document"],
-                  ["ledger", `Ledger · ${rows.length}`],
-                  ["proof", "Proof"],
+                  ["ledger", "Audit Ledger"],
                 ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={mobileTab === key}
-                  onClick={() => setMobileTab(key)}
-                  className={cn(
-                    "num flex-1 border-b-2 text-[12px]",
-                    mobileTab === key
-                      ? "border-zinc-200 text-zinc-100"
-                      : "border-transparent text-zinc-500 hover:text-zinc-300",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([key, label]) => {
+                const active = mobileTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setMobileTab(key)}
+                    className={cn(
+                      "relative flex-1 text-[13px] transition-colors",
+                      active ? "text-fg" : "text-fg-2 hover:text-fg",
+                    )}
+                  >
+                    {label}
+                    {active && <span className="absolute inset-x-0 -bottom-px h-0.5 bg-fg" />}
+                  </button>
+                );
+              })}
             </div>
-            <div className="min-h-0 flex-1">
-              {mobileTab === "document" && inspector}
-              {mobileTab === "ledger" && ledger}
-              {mobileTab === "proof" && drawer(true)}
-            </div>
+            <div className="flex min-h-0 flex-1 flex-col">{mobileTab === "document" ? inspector : ledgerColumn}</div>
           </>
         )}
       </div>
@@ -649,28 +646,8 @@ export default function WorkstationPage() {
 
     if (!activeJobId) {
       return (
-        // `my-auto` (not `items-center`) centres when there is room and still lets a tall
-        // page scroll from its top when there is not.
-        <div className="dot-grid flex h-full justify-center overflow-y-auto p-4 sm:p-8">
-          <div className="w-full max-w-2xl sm:my-auto">
-            <UploadDropzone onUploaded={handleUploaded} onLaunchSample={launchSample} caseCount={jobs.length} />
-            <dl className="mt-6 grid grid-cols-3 gap-px overflow-hidden rounded border border-line bg-line text-[11px]">
-              {(
-                [
-                  ["Extraction", health?.extraction_mode ?? "—"],
-                  ["Rule engine", "7 deterministic rules"],
-                  ["Precision", "Decimal · HALF_UP"],
-                ] as const
-              ).map(([term, value]) => (
-                <div key={term} className="bg-panel px-3 py-2">
-                  <dt className="text-zinc-500">{term}</dt>
-                  <dd className="num truncate text-zinc-300" title={value}>
-                    {value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </div>
+        <div className="h-full overflow-y-auto">
+          <UploadDropzone onUploaded={handleUploaded} onLaunchSample={launchSample} />
         </div>
       );
     }
@@ -678,24 +655,24 @@ export default function WorkstationPage() {
     if (!report) {
       if (reportError) {
         return (
-          <div className="flex h-full items-center justify-center p-6">
-            <div className="w-full max-w-md rounded-md border border-line bg-panel p-4">
-              <div className="mb-1 text-[11px] font-medium tracking-[0.12em] text-warning">CASE UNAVAILABLE</div>
-              <p className="text-[12px] text-zinc-300">{reportError}</p>
-              <div className="mt-3 flex gap-2">
+          <div className="h-full overflow-y-auto px-6">
+            <div className="mx-auto mt-16 w-full max-w-[440px] rounded-lg border border-line bg-surface p-4">
+              <h2 className="text-[13px] font-medium text-fg">Audit unavailable</h2>
+              <p className="mt-1 text-[12px] text-fg-2">{reportError}</p>
+              <div className="mt-4 flex gap-2">
                 <button
                   type="button"
                   onClick={() => setReloadToken((token) => token + 1)}
-                  className="flex h-8 items-center gap-1.5 rounded border border-line px-3 text-[12px] text-zinc-300 hover:bg-hover"
+                  className="flex h-8 items-center gap-1.5 rounded border border-line px-3 text-[12.5px] text-fg hover:border-line-strong hover:bg-hover"
                 >
                   <RotateCcw size={13} /> Retry
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveJobId(null)}
-                  className="flex h-8 items-center gap-1.5 rounded border border-line px-3 text-[12px] text-zinc-400 hover:bg-hover"
+                  onClick={startNewAudit}
+                  className="flex h-8 items-center gap-1.5 rounded px-3 text-[12.5px] text-fg-2 hover:bg-hover hover:text-fg"
                 >
-                  <X size={13} /> Close case
+                  <X size={13} /> Close
                 </button>
               </div>
             </div>
@@ -703,8 +680,8 @@ export default function WorkstationPage() {
         );
       }
       return (
-        <div className="flex h-full items-center justify-center gap-2 text-[12px] text-zinc-500">
-          <LoaderCircle size={14} className="animate-spin" /> Loading case…
+        <div className="flex h-full items-center justify-center gap-2 text-[12px] text-fg-3">
+          <LoaderCircle size={14} className="animate-spin" /> Loading audit…
         </div>
       );
     }
@@ -714,8 +691,7 @@ export default function WorkstationPage() {
       const stage = live?.current_stage ?? report.current_stage;
       return (
         <PipelineTelemetry
-          jobId={report.job_id}
-          filename={report.filename}
+          title={report.vendor_name ? displayName(report.vendor_name) : report.filename}
           status={status}
           stage={stage}
           progress={live?.progress_pct ?? STAGE_PROGRESS[report.current_stage] ?? 0}
@@ -727,7 +703,7 @@ export default function WorkstationPage() {
           log={log}
           retrying={retrying}
           onRetry={() => void retryActive()}
-          onUploadNew={() => setUploadOpen(true)}
+          onBack={startNewAudit}
           onDelete={() => void handleDelete(report.job_id)}
         />
       );
@@ -736,67 +712,60 @@ export default function WorkstationPage() {
     return renderWorkstation(report);
   };
 
-  const liveTransport = report && !isTerminal(report.status) ? transport : null;
+  const breadcrumb =
+    mode === "audit" && activeJobId && report ? displayName(report.vendor_name ?? report.filename) : null;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-canvas">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-fg">
       <TopCommandBar
         mode={mode}
         onModeChange={setMode}
         onOpenPalette={() => setPaletteOpen(true)}
-        report={report}
-        liveStatus={live?.status ?? null}
+        breadcrumb={breadcrumb}
+        showNewAudit={mode === "reference" || activeJobId !== null}
+        onNewAudit={startNewAudit}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((open) => !open)}
-        onUpload={openUpload}
-        shortcutsOpen={shortcutsOpen}
-        onToggleShortcuts={() => setShortcutsOpen((open) => !open)}
+        helpOpen={helpOpen}
+        onOpenHelp={() => setHelpOpen(true)}
       />
 
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1">
         <CaseSidebar
           jobs={jobs}
           loading={jobsLoading}
           error={jobsError}
-          activeJobId={activeJobId}
+          activeJobId={mode === "audit" ? activeJobId : null}
           open={sidebarOpen}
           onSelect={openCase}
           onDelete={handleDelete}
           onRefresh={() => void refreshJobs()}
         />
         {sidebarOpen && !isDesktop && (
-          <div className="absolute inset-0 z-30 bg-black/60" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
+          <div className="fade-in absolute inset-0 z-30 bg-black/60" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
         )}
-        <main className="flex min-w-0 flex-1 flex-col">{renderMain()}</main>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">{renderMain()}</main>
       </div>
 
-      {/* Status bar */}
-      <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-line bg-panel px-3 text-[10.5px] text-zinc-500">
-        <span className="min-w-0 flex-1 truncate" role="status" aria-live="polite">
-          {notice ?? (healthDown ? "Backend degraded: check the API, PostgreSQL and Redis." : "Ready")}
-        </span>
-        {liveTransport && (
-          <span className="num hidden text-zinc-400 sm:inline">
-            {liveTransport === "sse" ? "SSE live" : liveTransport === "polling" ? "polling 1.5s" : liveTransport}
-          </span>
-        )}
-        <span className="hidden items-center gap-3 md:flex">
-          {(
-            [
-              ["API", health !== null || !healthDown],
-              ["DB", health?.database ?? !healthDown],
-              ["Redis", health?.redis ?? !healthDown],
-            ] as const
-          ).map(([label, ok]) => (
-            <span key={label} className="flex items-center gap-1">
-              <span className={cn("size-1.5 rounded-full", ok ? "bg-zinc-400" : "bg-warning")} />
-              {label}
-            </span>
-          ))}
-        </span>
-        <span className="num hidden lg:inline">{health?.extraction_mode ?? "—"}</span>
-        <span className="num hidden text-zinc-600 lg:inline">v{health?.version ?? "—"}</span>
-      </footer>
+      <StatusBar health={health} onRecheck={() => void checkHealth()} />
+
+      {notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fade-in fixed right-4 bottom-10 z-40 flex max-w-[360px] items-start gap-3 rounded-md border border-line bg-surface px-3 py-2.5 text-[12px] text-fg shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+        >
+          <span className="min-w-0 flex-1 leading-snug">{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="-m-1 shrink-0 rounded p-1 text-fg-3 hover:bg-hover hover:text-fg"
+            aria-label="Dismiss"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
 
       {paletteOpen && (
         <CommandPalette
@@ -807,49 +776,18 @@ export default function WorkstationPage() {
           onOpenCase={openCase}
           onLaunchSample={launchSample}
           onModeChange={setMode}
-          onNewAudit={openUpload}
+          onNewAudit={startNewAudit}
         />
       )}
+
+      {helpOpen && <HowItWorksModal onClose={closeHelp} />}
 
       {dossierOpen && report?.status === "COMPLETED" && mode === "audit" && (
         <DisputeDossierDrawer
           report={report}
           onClose={closeDossier}
-          polishAvailable={health?.extraction_mode.startsWith("claude:") ?? false}
+          polishAvailable={health.kind !== "offline" && health.kind !== "checking" && health.health.extraction_mode.startsWith("claude:")}
         />
-      )}
-
-      {uploadOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-4 pt-[10vh]"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setUploadOpen(false);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="upload-dialog-title"
-            className="w-full max-w-lg rounded-md border border-line bg-panel shadow-[0_16px_48px_rgba(0,0,0,0.6)]"
-          >
-            <div className="flex h-10 items-center justify-between border-b border-line px-3">
-              <span id="upload-dialog-title" className="text-[11px] font-medium tracking-[0.12em] text-zinc-400">
-                NEW AUDIT CASE
-              </span>
-              <button
-                type="button"
-                onClick={() => setUploadOpen(false)}
-                className="rounded p-1 text-zinc-500 hover:bg-hover hover:text-zinc-200"
-                aria-label="Close upload dialog"
-              >
-                <X size={14} />
-              </button>
-            </div>
-            <div className="p-3">
-              <UploadDropzone variant="dialog" onUploaded={handleUploaded} onCancel={() => setUploadOpen(false)} />
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

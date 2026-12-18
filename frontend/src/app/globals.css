@@ -1,64 +1,112 @@
 @import "tailwindcss";
 
 /*
- * Veritas Bill — industrial dark financial workstation.
- * Colour is reserved for audit status: critical #EF4444, warning #F59E0B, verified #10B981.
- * Everything else is obsidian greys separated by 1px #27272A hairlines.
+ * Veritas Bill — quiet graphite workstation.
+ * Flat surfaces separated by translucent hairlines. Colour is reserved for audit status:
+ * critical #E5484D, warning #E5A00D, verified #30A46C (neutral #71717A).
  */
+
+:root {
+  color-scheme: dark;
+
+  --bg-chrome: #0d0d0f;
+  --bg-canvas: #111113;
+  --bg-surface: #161619;
+  --bg-raised: #141417;
+  --bg-band: #131316;
+  --bg-recessed: #0a0a0c;
+  --bg-hover: #1c1c20;
+  --bg-selected: #222227;
+
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  --text-primary: #ededef;
+  --text-secondary: #a1a1aa;
+  --text-tertiary: #71717a;
+  --text-quaternary: #52525b;
+
+  --accent-cta-bg: #ededef;
+  --accent-cta-text: #0d0d0f;
+  --accent-cta-hover: #ffffff;
+
+  --status-critical: #e5484d;
+  --status-critical-soft: rgba(229, 72, 77, 0.1);
+  --status-critical-border: rgba(229, 72, 77, 0.25);
+  --status-warning: #e5a00d;
+  --status-warning-soft: rgba(229, 160, 13, 0.1);
+  --status-warning-border: rgba(229, 160, 13, 0.25);
+  --status-verified: #30a46c;
+  --status-verified-soft: rgba(48, 164, 108, 0.1);
+  --status-verified-border: rgba(48, 164, 108, 0.25);
+  --status-neutral: #71717a;
+  --status-neutral-soft: rgba(113, 113, 122, 0.12);
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
 
 @theme inline {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, "JetBrains Mono", monospace;
+
+  --color-chrome: var(--bg-chrome);
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-raised: var(--bg-raised);
+  --color-band: var(--bg-band);
+  --color-recessed: var(--bg-recessed);
+  --color-hover: var(--bg-hover);
+  --color-selected: var(--bg-selected);
+
+  --color-line-subtle: var(--border-subtle);
+  --color-line: var(--border-default);
+  --color-line-strong: var(--border-strong);
+
+  --color-fg: var(--text-primary);
+  --color-fg-2: var(--text-secondary);
+  --color-fg-3: var(--text-tertiary);
+  --color-fg-4: var(--text-quaternary);
+
+  --color-cta: var(--accent-cta-bg);
+  --color-cta-fg: var(--accent-cta-text);
+  --color-cta-hover: var(--accent-cta-hover);
+
+  --color-critical: var(--status-critical);
+  --color-critical-soft: var(--status-critical-soft);
+  --color-critical-line: var(--status-critical-border);
+  --color-warning: var(--status-warning);
+  --color-warning-soft: var(--status-warning-soft);
+  --color-warning-line: var(--status-warning-border);
+  --color-verified: var(--status-verified);
+  --color-verified-soft: var(--status-verified-soft);
+  --color-verified-line: var(--status-verified-border);
+  --color-neutral: var(--status-neutral);
+  --color-neutral-soft: var(--status-neutral-soft);
 }
 
 @theme {
-  /* Obsidian surfaces, darkest to lightest */
-  --color-canvas: #09090b;
-  --color-well: #0e0e12; /* recessed: inputs, document sheets, empty wells */
-  --color-panel: #111114;
-  --color-surface: #141419; /* elevated panels: cards, drawers, dialogs */
-  --color-raised: #16161a;
-  --color-hover: #18181b;
-  --color-active: #1c1c22; /* selected / active row */
-  --color-elevated: #1f1f24;
-  --color-line: #27272a;
-  --color-line-strong: #3f3f46;
-
-  /* Audit status (the only colours in the UI) */
-  --color-critical: #ef4444;
-  --color-warning: #f59e0b;
-  --color-verified: #10b981;
-  --color-unmatched: #71717a;
-
   --radius-sm: 3px;
   --radius: 4px;
   --radius-md: 6px;
+  --radius-lg: 8px;
 
-  --animate-bbox-pulse: bbox-pulse 1.6s ease-in-out infinite;
-  --animate-telemetry-scan: telemetry-scan 1.4s linear infinite;
-}
-
-:root {
-  color-scheme: dark;
-  --surface-canvas: #09090b;
-  --surface-panel: #111114;
-  --surface-raised: #16161a;
-  --surface-elevated: #1f1f24;
-  --border-hairline: 1px solid #27272a;
+  --default-transition-duration: 140ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @layer base {
   html,
   body {
     height: 100%;
-    background: var(--surface-canvas);
-    color: #e4e4e7;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
   }
 
   body {
     font-family: var(--font-sans);
     font-size: 13px;
-    line-height: 1.4;
+    line-height: 1.45;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -67,49 +115,42 @@
   *,
   ::before,
   ::after {
-    border-color: #27272a;
+    border-color: var(--border-default);
   }
 
   ::selection {
-    background: #3f3f46;
-    color: #fafafa;
+    background: rgba(237, 237, 239, 0.22);
+    color: var(--text-primary);
   }
 
   :focus-visible {
-    outline: 1px solid #a1a1aa;
-    outline-offset: 1px;
+    outline: 2px solid rgba(237, 237, 239, 0.45);
+    outline-offset: 2px;
   }
 
-  /* Crisp, thin scrollbars */
+  /* Thin, quiet scrollbars */
   * {
     scrollbar-width: thin;
-    scrollbar-color: #27272a transparent;
+    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
   }
 
   ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
   }
 
-  ::-webkit-scrollbar-track {
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
     background: transparent;
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #27272a;
-    border: 2px solid transparent;
-    background-clip: padding-box;
-    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 3px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #3f3f46;
-    border: 2px solid transparent;
-    background-clip: padding-box;
-  }
-
-  ::-webkit-scrollbar-corner {
-    background: transparent;
+    background: rgba(255, 255, 255, 0.22);
   }
 
   input[type="number"]::-webkit-inner-spin-button,
@@ -121,115 +162,200 @@
   input[type="number"] {
     -moz-appearance: textfield;
   }
-}
 
-@layer utilities {
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
+  input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+  }
+
+  /* Native selects: flat, with a quiet chevron */
+  select {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    padding-right: 24px;
+  }
+
+  select option {
+    background: var(--bg-surface);
+    color: var(--text-primary);
   }
 }
 
-/* Numbers, prices, quantities and SKU codes: mono + tabular figures. */
+/* Amounts, quantities, rates, SKUs, timers and key caps: mono with tabular figures. */
 @utility num {
   font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums slashed-zero;
-  font-feature-settings: "tnum" 1, "zero" 1;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   letter-spacing: -0.01em;
 }
 
-@utility hairline {
-  border: 1px solid #27272a;
-}
-
-/* Panel edge: a 1px top highlight that separates stacked obsidian surfaces. */
-@utility inset-hairline {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
-}
-
-/* Architectural dot grid behind the empty workstation canvas. */
-@utility dot-grid {
-  background-color: #09090b;
-  background-image: radial-gradient(#27272a 1px, transparent 1px);
-  background-size: 20px 20px;
-  background-position: -10px -10px;
-}
-
-/* Selected bounding box: a subtle stroke/fill breath, no glow. */
-@keyframes bbox-pulse {
-  0%,
-  100% {
-    stroke-opacity: 1;
-    fill-opacity: 0.16;
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
-  50% {
-    stroke-opacity: 0.55;
-    fill-opacity: 0.06;
-  }
-}
 
-@keyframes slide-in-right {
-  from {
-    transform: translateX(24px);
-    opacity: 0;
+  @keyframes sheet-in {
+    from {
+      transform: translateX(16px);
+      opacity: 0;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
   }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
 
-@keyframes overlay-in {
-  from {
-    opacity: 0;
+  @keyframes dialog-in {
+    from {
+      transform: translateY(-4px);
+      opacity: 0;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
   }
-  to {
-    opacity: 1;
+
+  .fade-in {
+    animation: fade-in 140ms var(--ease-standard);
   }
-}
 
-@keyframes palette-in {
-  from {
-    transform: translateY(-6px) scale(0.99);
-    opacity: 0;
+  .sheet-in {
+    animation: sheet-in 160ms var(--ease-standard);
   }
-  to {
-    transform: none;
-    opacity: 1;
+
+  .dialog-in {
+    animation: dialog-in 140ms var(--ease-standard);
   }
-}
-
-.slide-in-right {
-  animation: slide-in-right 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.overlay-in {
-  animation: overlay-in 140ms ease-out;
-}
-
-.palette-in {
-  animation: palette-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-@keyframes telemetry-scan {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(400%);
-  }
-}
-
-.bbox-pulse {
-  animation: var(--animate-bbox-pulse);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bbox-pulse,
-  .slide-in-right,
-  .overlay-in,
-  .palette-in,
-  .animate-telemetry-scan,
-  .animate-pulse {
-    animation: none !important;
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0ms !important;
+  }
+
+  .animate-spin {
+    animation-duration: 2.4s;
+  }
+}
+
+/*
+ * Print: only the dispute notice. DisputeDossierDrawer portals a `.print-root` document into
+ * <body> while open; the whole app is hidden and the notice prints in black ink on white paper.
+ */
+.print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 18mm 16mm;
+  }
+
+  :root {
+    color-scheme: light !important;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body > *:not(.print-root) {
+    display: none !important;
+  }
+
+  .print-root {
+    display: block !important;
+    color: #000000;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 11.5pt;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .print-root h1 {
+    margin: 0 0 10pt;
+    font-size: 16pt;
+    font-weight: 700;
+  }
+
+  .print-root h2,
+  .print-root h3 {
+    margin: 14pt 0 5pt;
+    font-size: 12.5pt;
+    font-weight: 700;
+    break-after: avoid;
+  }
+
+  .print-root p {
+    margin: 0 0 7pt;
+    orphans: 3;
+    widows: 3;
+  }
+
+  .print-root ol,
+  .print-root ul {
+    margin: 0 0 7pt;
+    padding-left: 18pt;
+  }
+
+  .print-root ul {
+    list-style: disc;
+  }
+
+  .print-root ol {
+    list-style: decimal;
+  }
+
+  .print-root li {
+    margin-bottom: 3pt;
+  }
+
+  .print-root table {
+    width: 100%;
+    margin: 6pt 0 10pt;
+    border-collapse: collapse;
+    font-size: 10pt;
+  }
+
+  .print-root th,
+  .print-root td {
+    padding: 3pt 5pt;
+    border: 0.5pt solid #000000;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .print-root th {
+    font-weight: 700;
+  }
+
+  .print-root td[data-align="right"],
+  .print-root th[data-align="right"] {
+    text-align: right;
+  }
+
+  .print-root tr {
+    break-inside: avoid;
+  }
+
+  .print-root .print-citations {
+    margin-top: 16pt;
+    padding-top: 6pt;
+    border-top: 0.5pt solid #000000;
+    font-size: 9pt;
   }
 }

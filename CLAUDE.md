@@ -32,17 +32,26 @@ These rules are non-negotiable. Any change that violates one is a bug, even if t
 ### 4. Frontend Mandate ("Zero AI Slop")
 - Stack: Next.js 15 (App Router), TypeScript `strict`, Tailwind CSS v4, shadcn/ui, TanStack Table,
   `react-pdf`, Lucide Icons, Motion.
-- Look: an industrial dark-mode financial workstation.
-  - Canvas `#09090B`, panels `#111114`, hover rows `#18181B`, borders `1px solid #27272A`, radius `4px–6px`.
-  - Surface tiers (tokens in `globals.css`): well `#0E0E12` (inputs, document sheets), surface
-    `#141419` (cards, drawers, dialogs), active/selected row `#1C1C22`. Utilities: `inset-hairline`
-    (1px top highlight) and `dot-grid` (20px `#27272A` dots, empty canvases only).
-- **Forbidden:** purple/indigo/cyan gradients, glassmorphism, marketing hero sections, decorative bloat.
-- Type: Geist Sans for UI text. Geist Mono / JetBrains Mono with `tabular-nums` for **every** number.
-- Color is reserved for audit status only:
-  - Crimson `#EF4444`: overcharge
-  - Amber `#F59E0B`: warning / tax anomaly
-  - Emerald `#10B981`: verified fair
+- Look: a quiet, monochrome dark-mode financial workstation. All tokens are CSS variables in `globals.css`.
+  - Surfaces: chrome `#0D0D0F` (top bar, sidebar, status bar, toolbars), canvas `#111113`, surface `#161619`
+    (cards, drawers, dialogs), recessed `#0A0A0C` (inputs, document stage), hover `#1C1C20`, selected `#222227`.
+  - Borders are white at 7% / 10% / 18% opacity (subtle / default / strong). Radius 4, 6 or 8px.
+  - Text `#EDEDEF` / `#A1A1AA` / `#71717A`. The primary button is `#EDEDEF` with `#0D0D0F` text.
+  - Type scale: title 20px, headers and body 13px, captions 12px, micro 11px (never smaller).
+  - Shadows only on floating docks, dialogs and the document sheet. Motion is 120–160ms and only under
+    `prefers-reduced-motion: no-preference`.
+  - Print: `@media print` hides the app and prints only the dispute notice (`.print-root`, portalled by
+    DisputeDossierDrawer) black on white, with real table borders.
+- **Forbidden:** gradients, glassmorphism or backdrop blur, glows, dot or grid backgrounds, marketing hero
+  sections, kicker pills, decorative bloat.
+- Plain English in the UI. Technical terms (`pg_trgm`, `pgvector`, RRF, SHA-256, ROUND_HALF_UP, "deterministic")
+  appear only in the How It Works "Architecture" tab and in Match Tester tooltips.
+- Type: Geist Sans for UI text. Geist Mono with `tabular-nums` (the `num` utility) for **every** number.
+- Color is reserved for audit status only (each has a 10% soft background and a 25% border):
+  - Critical `#E5484D`: overcharge
+  - Warning `#E5A00D`: warning / tax anomaly
+  - Verified `#30A46C`: verified fair
+  - Neutral `#71717A`: not in any rate schedule
 
 ## Repository Layout
 
@@ -63,12 +72,13 @@ veritas-bill/
     │   ├── services/           # embeddings, normaliser, entity resolver, OCR pipeline,
     │   │                       #   Claude/deterministic extractor, report builder,
     │   │                       #   sample_generator (3 synthetic multi-violation PDFs),
-    │   │                       #   dispute_generator (deterministic dispute notice)
+    │   │                       #   dispute_generator (deterministic dispute notice),
+    │   │                       #   dataset_ingestor (reference-schedule CSV parser)
     │   ├── data/               # curated reference price catalogue (Decimal ceilings)
-    │   ├── scripts/            # CLI entry points (seed_reference_data)
+    │   ├── scripts/            # CLI entry points (seed_reference_data, import_reference_csv)
     │   ├── forensics/          # deterministic rule engine: rules.py (7 rules) + engine.py (rollup)
     │   ├── api/                # FastAPI routes: /api/v1/jobs (upload, samples, report, SSE, pages,
-    │   │                       #   file, dispute-letter) and /api/v1/reference (items, test-match)
+    │   │                       #   file, dispute-letter, retry) and /api/v1/reference (items, test-match)
     │   ├── worker/             # ARQ task (process_audit_job) + Redis progress publisher
     │   └── main.py             # FastAPI app (lifespan opens the ARQ pool)
     ├── eval/                   # run_benchmark.py: 30-bill synthetic benchmark -> benchmark_report.json
@@ -77,12 +87,13 @@ veritas-bill/
     ├── next.config.ts          # rewrites /api/* -> BACKEND_URL (default http://127.0.0.1:8000)
     └── src/
         ├── app/                # layout (Geist fonts), globals.css (tokens), page.tsx (shell)
-        ├── components/         # TopCommandBar, CaseSidebar, UploadDropzone, PipelineTelemetry,
-        │                       #   DocumentInspector, AuditKpiStrip, AuditLedgerTable, LineForensicDrawer,
-        │                       #   DisputeDossierDrawer, ReferenceScheduleView (RRF Lab), CommandPalette,
-        │                       #   QuickGuideModal ("?": pipeline, 7 rules, shortcuts)
+        ├── components/         # TopCommandBar, CaseSidebar (History), UploadDropzone (New Audit screen),
+        │                       #   PipelineTelemetry, DocumentInspector, AuditKpiStrip, AuditLedgerTable,
+        │                       #   LineForensicDrawer, DisputeDossierDrawer, ReferenceScheduleView (Rate
+        │                       #   Schedules: Catalog + Match Tester), CommandPalette, StatusBar (service
+        │                       #   health), HowItWorksModal ("?": Overview / Shortcuts / Architecture)
         ├── lib/                # api.ts (typed client + SSE/poll), format.ts (BigInt decimals), ledger.ts,
-        │                       #   samples.ts (live sample case cards)
+        │                       #   samples.ts (sample invoices), markdown.ts (dispute notice renderer)
         └── types/forensics.ts  # mirrors app/schemas/contracts.py field for field
 ```
 
@@ -114,6 +125,10 @@ ruff check .
 uvicorn app.main:app --reload --port 8000
 arq app.worker.tasks.WorkerSettings
 
+# Import a reference rate schedule from CSV (from backend/; UTF-8/Latin-1, `,` or `;`;
+# bad rows are listed and skipped). Upserts by SKU like the seed.
+python -m app.scripts.import_reference_csv schedule.csv [--dry-run]
+
 # Benchmark (from backend/; needs the seeded database). Writes eval/benchmark_report.json
 python -m eval.run_benchmark                    # --extractor deterministic|claude|auto, --seed N
 ```
@@ -124,7 +139,18 @@ python -m eval.run_benchmark                    # --extractor deterministic|clau
 
 - Extraction uses Claude (`CLAUDE_MODEL`, forced `submit_extracted_bill` tool call) when
   `ANTHROPIC_API_KEY` is set, otherwise a deterministic row parser. Either way the LLM only
-  structures text; prices, totals and verdicts come from `app/forensics/`.
+  structures text; prices, totals and verdicts come from `app/forensics/`. If the live Claude
+  call fails (API error, 3 invalid replies) the worker falls back to the deterministic parser.
+  Both paths run `llm_extractor.sanitize_bill_payload` (drops credit/coupon and zero-quantity
+  rows, clamps strings, renumbers lines) before contract validation.
+
+- GST slabs follow the 56th GST Council (from 22 Sept 2025): medicines and medical
+  consumables are 5% in the catalogue. `rules.statutory_tax_rate` still allows 12% on those
+  lines when the invoice date is before 2025-09-22; the engine takes `invoice_date=`.
+
+- Failed jobs store a plain-English `error_message` (`worker.tasks.user_error_message`);
+  tracebacks go to the worker log only. `POST /api/v1/jobs/{id}/retry` re-queues a FAILED job,
+  or one stuck QUEUED/PROCESSING for over 5 minutes, under a fresh ARQ job id.
 
 ```bash
 # Frontend (from frontend/; needs the API and worker running)

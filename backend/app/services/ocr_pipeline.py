@@ -41,6 +41,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger("veritas.ocr")
 
 MAX_PAGES: Final = 15
+# Decompression-bomb guard: refuse images above this many pixels (about 8200 x 8200).
+MAX_IMAGE_PIXELS: Final = 67_000_000
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+# Longest side of any raster we render or OCR. Larger pages are rendered at a lower DPI.
+MAX_RASTER_SIDE_PX: Final = 5000
+MAX_IMAGE_SIDE_PX: Final = 2800
 DIGITAL_MIN_WORDS: Final = 15
 LINE_Y_TOLERANCE_PT: Final = 4.0
 OCR_DPI: Final = 200
@@ -73,7 +79,13 @@ MAGIC_SNIFF_BYTES: Final = 16
 
 
 class DocumentError(ValueError):
-    """The file is not a supported, readable bill document."""
+    """The file is not a supported, readable bill document. The message is user-facing."""
+
+
+PASSWORD_PROTECTED_MESSAGE: Final = (
+    "This PDF is password-protected. Please remove the password and upload again."
+)
+NO_TEXT_MESSAGE: Final = "No readable text was detected in this image or PDF."
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +103,9 @@ class OcrTextBlock:
     # Text-line height in the same deskewed frame. The axis-aligned `bbox` of a tilted line
     # is taller than its glyphs (by width x sin(angle)), so row grouping must not use it.
     row_h: float = -1.0
+    # Word positions in the reading frame: (text, x1, x2), normalised. Digital pages carry one
+    # span per word; OCR blocks one span for the whole block. Used to align table columns.
+    spans: tuple[tuple[str, float, float], ...] = ()
 
     @property
     def row_centre_y(self) -> float:
@@ -122,6 +137,7 @@ class _RawBlock:
     row_y: float
     row_x: float
     row_h: float = -1.0
+    spans: tuple[tuple[str, float, float], ...] = ()
 
 
 # --------------------------------------------------------------------------------------
@@ -164,28 +180,94 @@ def _open_pdf(path: Path) -> fitz.Document:
         data = path.read_bytes()
     except OSError as exc:
         raise DocumentError(f"cannot read {path.name}: {exc}") from exc
+    if not data:
+        raise DocumentError("The uploaded file is empty.")
     try:
         doc = fitz.open(stream=data, filetype="pdf")
+    except Exception as exc:  # fitz.FileDataError and friends
+        logger.info("cannot open %s as PDF: %s", path.name, exc)
+        raise DocumentError("This PDF is damaged or is not a valid PDF file.") from exc
+    try:
+        # Owner-password-only PDFs (printing/copy restrictions) open with an empty password.
+        if doc.needs_pass and not doc.authenticate(""):
+            raise DocumentError(PASSWORD_PROTECTED_MESSAGE)
+        if doc.page_count < 1:
+            raise DocumentError("This PDF has no pages.")
+    except DocumentError:
+        doc.close()
+        raise
     except Exception as exc:
-        raise DocumentError(f"{path.name} is not a readable PDF: {exc}") from exc
-    if doc.needs_pass:
         doc.close()
-        raise DocumentError(f"{path.name} is password-protected")
-    if doc.page_count < 1:
-        doc.close()
-        raise DocumentError(f"{path.name} contains no pages")
+        raise DocumentError("This PDF is damaged or is not a valid PDF file.") from exc
     return doc
 
 
-def _open_image(path: Path) -> Image.Image:
+_IMAGE_UNREADABLE: Final = (
+    "This image could not be read. It may be corrupt or in an unsupported format."
+)
+
+
+def _to_rgb(image: Image.Image) -> Image.Image:
+    """Any PIL mode -> 8-bit RGB, with transparency composited onto white.
+
+    Converting RGBA straight to RGB keeps the colour of fully transparent pixels (often
+    black), which turns dark text on a transparent screenshot into black-on-black.
+    """
+    mode = image.mode
+    if mode in ("I;16", "I;16B", "I;16L", "I;16N", "I", "F"):
+        pixels = np.asarray(image, dtype=np.float64)
+        finite = pixels[np.isfinite(pixels)]
+        lo, hi = (float(finite.min()), float(finite.max())) if finite.size else (0.0, 1.0)
+        scale = 255.0 / (hi - lo) if hi > lo else 0.0
+        scaled = np.nan_to_num((pixels - lo) * scale, nan=255.0).clip(0, 255).astype(np.uint8)
+        image = Image.fromarray(scaled, mode="L")
+        mode = "L"
+    if mode == "P":
+        image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+        mode = image.mode
+    if mode in ("LA", "La", "RGBa", "PA") or (mode == "L" and "transparency" in image.info):
+        image = image.convert("RGBA")
+        mode = "RGBA"
+    if mode == "RGBA":
+        background = Image.new("RGB", image.size, (255, 255, 255))
+        background.paste(image, mask=image.getchannel("A"))
+        return background
+    return image if mode == "RGB" else image.convert("RGB")
+
+
+def _open_image(path: Path, max_side: int | None = None) -> Image.Image:
+    """Open, validate and normalise an image: first frame, EXIF orientation, RGB on white.
+
+    `max_side` downscales the longest edge (aspect kept, so normalised coordinates stay exact).
+    """
     try:
         with Image.open(path) as probe:
             probe.verify()  # structural check; the probe object is unusable afterwards
         image = Image.open(path)
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            image.close()
+            raise DocumentError(
+                "This image is too large to process. Please upload a smaller scan or photo."
+            )
+        if getattr(image, "n_frames", 1) > 1:
+            image.seek(0)  # multi-frame TIFF/WEBP/APNG: the first frame is the document
         image.load()
-    except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise DocumentError(f"{path.name} is not a readable image: {exc}") from exc
-    return ImageOps.exif_transpose(image).convert("RGB")
+        image = ImageOps.exif_transpose(image) or image
+        image = _to_rgb(image)
+    except DocumentError:
+        raise
+    except Image.DecompressionBombError as exc:
+        raise DocumentError(
+            "This image is too large to process. Please upload a smaller scan or photo."
+        ) from exc
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError, TypeError) as exc:
+        logger.info("cannot open %s as an image: %s", path.name, exc)
+        raise DocumentError(_IMAGE_UNREADABLE) from exc
+    if image.width < 1 or image.height < 1:
+        raise DocumentError(_IMAGE_UNREADABLE)
+    if max_side is not None and max(image.size) > max_side:
+        image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    return image
 
 
 def inspect_document(file_path: str | Path) -> DocumentInfo:
@@ -204,6 +286,23 @@ def inspect_document(file_path: str | Path) -> DocumentInfo:
 # --------------------------------------------------------------------------------------
 
 
+def _page_size_ok(page: fitz.Page) -> bool:
+    rect = page.rect
+    return (
+        math.isfinite(rect.width) and math.isfinite(rect.height)
+        and rect.width > 0 and rect.height > 0
+    )
+
+
+def _safe_dpi(page: fitz.Page, dpi: int) -> int:
+    """`dpi`, lowered so the longest side of the raster stays within `MAX_RASTER_SIDE_PX`."""
+    if not _page_size_ok(page):
+        raise DocumentError("This PDF page has no printable area.")
+    longest_pt = max(page.rect.width, page.rect.height)
+    limit = int(MAX_RASTER_SIDE_PX * 72 / longest_pt)
+    return max(18, min(dpi, limit))
+
+
 def render_page_png(file_path: str | Path, page_number: int, dpi: int = RENDER_DPI) -> bytes:
     """Render one page (1-based) as PNG bytes. Images are EXIF-oriented and re-encoded."""
     if not 36 <= dpi <= MAX_RENDER_DPI:
@@ -216,11 +315,12 @@ def render_page_png(file_path: str | Path, page_number: int, dpi: int = RENDER_D
                 raise DocumentError(
                     f"page {page_number} is out of range (document has {doc.page_count})"
                 )
-            pixmap = doc[page_number - 1].get_pixmap(dpi=dpi, alpha=False)
+            page = doc[page_number - 1]
+            pixmap = page.get_pixmap(dpi=_safe_dpi(page, dpi), alpha=False)
             return pixmap.tobytes("png")
     if page_number != 1:
         raise DocumentError(f"page {page_number} is out of range (image has 1 page)")
-    image = _open_image(path)
+    image = _open_image(path, max_side=MAX_RASTER_SIDE_PX)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=False)
     return buffer.getvalue()
@@ -243,8 +343,16 @@ def _digital_lines(page: fitz.Page) -> list[_RawBlock] | None:
     if len(words) < DIGITAL_MIN_WORDS:
         return None
 
+    # Words come in the page's *unrotated* frame, while `page.rect` and every rendered PNG
+    # use the rotated (displayed) one. Lines are grouped in the text's own (unrotated)
+    # frame, then each box is mapped through `rotation_matrix` into the displayed frame.
     rect = page.rect
-    width, height = rect.width or 1.0, rect.height or 1.0
+    if not _page_size_ok(page):
+        return None
+    width, height = rect.width, rect.height
+    rotation = page.rotation % 360
+    unrot_w, unrot_h = (height, width) if rotation in (90, 270) else (width, height)
+    to_display = page.rotation_matrix
     ordered = sorted(words, key=lambda w: ((w[1] + w[3]) / 2.0, w[0]))
 
     lines: list[list[Any]] = []
@@ -265,16 +373,28 @@ def _digital_lines(page: fitz.Page) -> list[_RawBlock] | None:
         text = " ".join(str(w[4]) for w in line).strip()
         if not text:
             continue
+        box = fitz.Rect(
+            min(w[0] for w in line), min(w[1] for w in line),
+            max(w[2] for w in line), max(w[3] for w in line),
+        )
+        if rotation:
+            box = box * to_display
+        coords = (box.x0 / width, box.y0 / height, box.x1 / width, box.y1 / height)
+        if not all(math.isfinite(c) for c in coords):
+            continue
         blocks.append(
             _RawBlock(
                 text=text,
-                x1=(min(w[0] for w in line) - rect.x0) / width,
-                y1=(min(w[1] for w in line) - rect.y0) / height,
-                x2=(max(w[2] for w in line) - rect.x0) / width,
-                y2=(max(w[3] for w in line) - rect.y0) / height,
+                x1=coords[0],
+                y1=coords[1],
+                x2=coords[2],
+                y2=coords[3],
                 confidence=DIGITAL_CONFIDENCE,
-                row_y=(sum((w[1] + w[3]) / 2.0 for w in line) / len(line) - rect.y0) / height,
-                row_x=(min(w[0] for w in line) - rect.x0) / width,
+                row_y=(sum((w[1] + w[3]) / 2.0 for w in line) / len(line)) / unrot_h,
+                row_x=min(w[0] for w in line) / unrot_w,
+                spans=tuple(
+                    (str(w[4]), w[0] / unrot_w, w[2] / unrot_w) for w in line
+                ),
             )
         )
     return blocks
@@ -286,13 +406,13 @@ def _digital_lines(page: fitz.Page) -> list[_RawBlock] | None:
 
 
 def _pixmap_to_bgr(page: fitz.Page, dpi: int) -> np.ndarray:
-    pixmap = page.get_pixmap(dpi=dpi, alpha=False, colorspace=fitz.csRGB)
+    pixmap = page.get_pixmap(dpi=_safe_dpi(page, dpi), alpha=False, colorspace=fitz.csRGB)
     rgb = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.h, pixmap.w, pixmap.n)
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
 def _image_to_bgr(path: Path) -> np.ndarray:
-    rgb = np.asarray(_open_image(path))
+    rgb = np.asarray(_open_image(path, max_side=MAX_IMAGE_SIDE_PX))
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
@@ -598,8 +718,15 @@ def get_ocr_engine() -> RapidOCR:
     return _ocr_engine
 
 
-def _confidence(score: object) -> Decimal:
-    value = Decimal(str(score)).quantize(_CONFIDENCE_QUANTUM, rounding=ROUND_HALF_UP)
+def _confidence(score: object) -> Decimal | None:
+    """OCR score as a 4-place Decimal in [0, 1]; None when it is missing or not finite."""
+    try:
+        value = Decimal(str(score))
+    except (ArithmeticError, ValueError, TypeError):
+        return None
+    if not value.is_finite():
+        return None
+    value = value.quantize(_CONFIDENCE_QUANTUM, rounding=ROUND_HALF_UP)
     return min(Decimal("1"), max(Decimal("0"), value))
 
 
@@ -611,27 +738,39 @@ def _ocr_blocks(image_bgr: np.ndarray) -> list[_RawBlock]:
     gray = cv2.cvtColor(prepared, cv2.COLOR_BGR2GRAY)
 
     engine = get_ocr_engine()
-    with _ocr_run_lock:
-        output = engine(prepared, return_word_box=True)
+    try:
+        with _ocr_run_lock:
+            output = engine(prepared, return_word_box=True)
+    except Exception:  # a recogniser crash on one page must not kill the whole document
+        logger.exception("OCR engine failed on a %dx%d image", frame_w, frame_h)
+        return []
+    if output is None:
+        return []
     boxes = getattr(output, "boxes", None)
     texts: Sequence[str] = getattr(output, "txts", None) or ()
     scores: Sequence[object] = getattr(output, "scores", None) or ()
     word_results: Sequence[Any] = getattr(output, "word_results", None) or ()
-    if boxes is None or len(texts) == 0:
+    if boxes is None or len(texts) == 0 or len(boxes) == 0:
         return []
 
     blocks: list[_RawBlock] = []
     for index, (polygon, text, score) in enumerate(zip(boxes, texts, scores, strict=False)):
-        text = str(text).strip()
+        text = str(text or "").strip()
         confidence = _confidence(score)
-        if not text or confidence < MIN_OCR_CONFIDENCE:
+        if not text or confidence is None or confidence < MIN_OCR_CONFIDENCE:
             continue
-        points = np.asarray(polygon, dtype=np.float64).reshape(-1, 2)
+        try:
+            points = np.asarray(polygon, dtype=np.float64).reshape(-1, 2)
+        except (TypeError, ValueError):
+            continue
+        if points.shape[0] < 2 or not np.isfinite(points).all():
+            continue
         text = _respace_ocr_line(
             text, word_results[index] if index < len(word_results) else None, gray, points
         )
         row_y = float(points[:, 1].mean()) / frame_h  # deskewed frame
         row_x = float(points[:, 0].min()) / frame_w
+        row_x2 = float(points[:, 0].max()) / frame_w
         row_h = float(points[:, 1].max() - points[:, 1].min()) / frame_h
         if inverse is not None:
             points = cv2.transform(points.reshape(-1, 1, 2), inverse).reshape(-1, 2)
@@ -647,6 +786,7 @@ def _ocr_blocks(image_bgr: np.ndarray) -> list[_RawBlock]:
                 row_y=row_y,
                 row_x=row_x,
                 row_h=row_h,
+                spans=((text, row_x, row_x2),),
             )
         )
     return blocks
@@ -678,6 +818,7 @@ def _finalise(page_number: int, raw: list[_RawBlock], next_id: int) -> list[OcrT
                 row_y=_clamp(block.row_y),
                 row_x=_clamp(block.row_x),
                 row_h=_clamp(block.row_h) if block.row_h > 0 else -1.0,
+                spans=tuple((t, _clamp(a), _clamp(b)) for t, a, b in block.spans),
             )
         )
     return blocks
@@ -698,8 +839,13 @@ def extract_document_blocks(file_path: str | Path) -> tuple[int, list[OcrTextBlo
             total_pages = doc.page_count
             for index in range(min(total_pages, MAX_PAGES)):
                 page = doc[index]
+                if not _page_size_ok(page):
+                    logger.warning(
+                        "%s page %d has no printable area; skipped", path.name, index + 1
+                    )
+                    continue
                 raw = _digital_lines(page)
-                if raw is None:
+                if raw is None:  # scanned (or mixed) page: rasterise and OCR this page only
                     raw = _ocr_blocks(_pixmap_to_bgr(page, OCR_DPI))
                 blocks.extend(_finalise(index + 1, raw, len(blocks) + 1))
         if total_pages > MAX_PAGES:

@@ -10,10 +10,11 @@ Read-only. The resolver only identifies items; no price comparison happens here.
 
 from __future__ import annotations
 
+import re
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import String, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +26,7 @@ from app.schemas.contracts import (
     ReferenceMatchRequest,
     ReferenceMatchResponse,
     ResolverCandidateOut,
+    sanitize_text,
 )
 from app.services.entity_resolver import EntityResolver, prepare_query
 
@@ -84,7 +86,12 @@ async def test_match(
     db: DbSession,
     resolver: Annotated[EntityResolver, Depends(get_resolver)],
 ) -> ReferenceMatchResponse:
-    raw = body.raw_description.strip()
+    raw = sanitize_text(body.raw_description, 500) or ""
+    if not re.search(r"[^\W_]", raw):
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a bill line description containing letters or numbers.",
+        )
     hint = body.category_hint.value if body.category_hint is not None else None
     query = prepare_query(raw)
 

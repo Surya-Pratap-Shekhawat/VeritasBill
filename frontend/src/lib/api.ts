@@ -57,31 +57,47 @@ interface FastApiValidationIssue {
   msg?: string;
 }
 
+/** Gateway and proxy failures carry an HTML or empty body: give them a plain message. */
+const STATUS_MESSAGES: Readonly<Record<number, string>> = {
+  413: "The file is too large to upload.",
+  429: "Too many requests. Please wait a moment and try again.",
+  500: "The audit backend is unreachable. Is the API running?",
+  502: "The audit backend is unreachable. Is the API running?",
+  503: "The audit service is temporarily unavailable. Please try again shortly.",
+  504: "The audit backend took too long to respond. Please try again.",
+};
+
+/** Validator links (`https://errors.pydantic.dev/...`) never reach the user. */
+function cleanMessage(text: string): string {
+  return text
+    .replace(/\s*For further information visit https?:\/\/\S+/gi, "")
+    .replace(/https?:\/\/errors\.pydantic\.dev\/\S+/gi, "")
+    .trim();
+}
+
 /** FastAPI errors are `{detail: string}` or `{detail: [{loc, msg}, ...]}` (422). */
 async function errorFrom(response: Response): Promise<ApiError> {
-  let message = `${response.status} ${response.statusText}`.trim();
+  let message = STATUS_MESSAGES[response.status] ?? `${response.status} ${response.statusText}`.trim();
   try {
     const body: unknown = await response.json();
     if (body && typeof body === "object" && "detail" in body) {
       const detail = (body as { detail: unknown }).detail;
-      if (typeof detail === "string") {
-        message = detail;
-      } else if (Array.isArray(detail)) {
+      if (typeof detail === "string" && detail.trim() !== "") {
+        message = cleanMessage(detail);
+      } else if (Array.isArray(detail) && detail.length > 0) {
         message = (detail as FastApiValidationIssue[])
           .map((issue) => {
             const field = issue.loc?.filter((part) => part !== "body").join(".");
             return field ? `${field}: ${issue.msg ?? "invalid"}` : (issue.msg ?? "invalid");
           })
           .join("; ");
+        message = cleanMessage(message);
       }
     }
   } catch {
-    // Non-JSON error body (e.g. the proxy could not reach the backend): keep the status line.
+    // Non-JSON error body (e.g. the proxy could not reach the backend): keep the status message.
   }
-  if (response.status === 500 && message.startsWith("500")) {
-    message = "The audit backend is unreachable. Is the API running?";
-  }
-  return new ApiError(response.status, message);
+  return new ApiError(response.status, message || `Request failed (${response.status}).`);
 }
 
 async function request<T>(input: string, init?: RequestInit): Promise<T> {
@@ -94,7 +110,11 @@ async function request<T>(input: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) throw await errorFrom(response);
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError(response.status, "The audit backend sent an unreadable response. Please try again.");
+  }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -128,6 +148,14 @@ export function listJobs(signal?: AbortSignal): Promise<JobSummary[]> {
 /** GET /jobs/{id} — full audit report (works for every status). */
 export function getJobReport(jobId: string, signal?: AbortSignal): Promise<AuditReportResponse> {
   return request<AuditReportResponse>(`${JOBS}/${encodeURIComponent(jobId)}`, { signal });
+}
+
+/**
+ * POST /jobs/{id}/retry — re-runs a failed (or stalled) audit from the stored document.
+ * 404: the job was deleted · 409: completed or still running · 410: the file is gone.
+ */
+export function retryJob(jobId: string): Promise<JobUploadResponse> {
+  return request<JobUploadResponse>(`${JOBS}/${encodeURIComponent(jobId)}/retry`, { method: "POST" });
 }
 
 /** DELETE /jobs/{id} — removes the job, its rows and the stored file. */

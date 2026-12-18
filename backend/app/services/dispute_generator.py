@@ -31,6 +31,7 @@ from app.schemas.contracts import (
     LineAuditVerdict,
     ResolvedLineItem,
     RuleFindingOut,
+    sanitize_text,
 )
 
 logger = logging.getLogger("veritas.dispute")
@@ -150,8 +151,14 @@ def humanize_citation(citation: str) -> str:
     return ", ".join(part for part in parts if part)
 
 
-def _cell(text: str) -> str:
-    return _WHITESPACE_RE.sub(" ", text).replace("|", "\\|").strip()
+def _inline(text: str | None, fallback: str = "") -> str:
+    """One line of plain text: control characters and line breaks become spaces."""
+    return sanitize_text(text, 500) or fallback
+
+
+def _cell(text: str | None) -> str:
+    """Text safe inside a Markdown table cell: one line, pipes escaped."""
+    return _inline(text).replace("|", "\\|")
 
 
 def _markdown_table(header: Sequence[str], rows: Sequence[Sequence[str]], right: set[int]) -> str:
@@ -238,7 +245,7 @@ def _ordered_findings(report: AuditReportResponse) -> list[RuleFindingOut]:
 
 
 def _subject(report: AuditReportResponse, disputed: Decimal) -> str:
-    invoice = report.invoice_number or "(number not stated)"
+    invoice = _inline(report.invoice_number, "(number not stated)")
     dated = format_date(report.invoice_date)
     if disputed > ZERO:
         return (
@@ -251,8 +258,8 @@ def _subject(report: AuditReportResponse, disputed: Decimal) -> str:
 def executive_summary(report: AuditReportResponse) -> str:
     """The deterministic summary paragraph (the only part the optional polish may reword)."""
     currency = report.currency
-    vendor = report.vendor_name or "the billing provider"
-    invoice = report.invoice_number or "(number not stated)"
+    vendor = _inline(report.vendor_name, "the billing provider")
+    invoice = _inline(report.invoice_number, "(number not stated)")
     dated = format_date(report.invoice_date)
     billed = report.total_billed or ZERO
     fair = report.total_verified_fair or ZERO
@@ -301,6 +308,11 @@ def executive_summary(report: AuditReportResponse) -> str:
 
 def _discrepancy_table(report: AuditReportResponse, disputed: Decimal) -> str:
     currency = report.currency
+    if disputed <= ZERO:
+        return (
+            "No disputed overcharges. Every billed line is supported by the applicable rate "
+            "schedules and by the invoice's own arithmetic."
+        )
     rows: list[list[str]] = []
     for index, line in enumerate(_disputed_lines(report), start=1):
         verdict = line.verdict
@@ -363,7 +375,7 @@ def _basis_section(report: AuditReportResponse) -> str:
 def _letter_markdown(report: AuditReportResponse, subject: str, summary: str) -> str:
     currency = report.currency
     disputed = total_disputed(report)
-    vendor = report.vendor_name or "the billing provider"
+    vendor = _inline(report.vendor_name, "the billing provider")
     citations = _citations(report)
     audit_done = format_date(report.updated_at or report.created_at)
 
@@ -371,7 +383,7 @@ def _letter_markdown(report: AuditReportResponse, subject: str, summary: str) ->
         ["Field", "Detail"],
         [
             ["To", f"Billing & Accounts Department, {_cell(vendor)}"],
-            ["Invoice", f"{_cell(report.invoice_number or '(number not stated)')} dated "
+            ["Invoice", f"{_cell(_inline(report.invoice_number, '(number not stated)'))} dated "
                         f"{format_date(report.invoice_date)}"],
             ["Amount billed", format_money(report.total_billed or ZERO, currency)],
             ["Verified fair value", format_money(report.total_verified_fair or ZERO, currency)],
@@ -404,9 +416,14 @@ def _letter_markdown(report: AuditReportResponse, subject: str, summary: str) ->
             "amount is due."
         )
 
+    title = (
+        "# Notice of Billing Dispute and Demand for Refund"
+        if disputed > ZERO
+        else "# Billing Audit Confirmation — Verified, No Disputed Overcharges"
+    )
     return "\n".join(
         [
-            "# Notice of Billing Dispute and Demand for Refund",
+            title,
             "",
             facts,
             "",

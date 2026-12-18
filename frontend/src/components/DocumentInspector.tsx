@@ -1,19 +1,9 @@
 "use client";
 
-import {
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  LoaderCircle,
-  MousePointerClick,
-  MoveHorizontal,
-  RotateCcw,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Eye, EyeOff, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { getOriginalFileUrl, getPageImageUrl } from "@/lib/api";
+import { getPageImageUrl } from "@/lib/api";
 import { formatMoney, isPositive, padLine, verdictTone, VERDICT_RANK } from "@/lib/format";
 import type { LedgerRow } from "@/lib/ledger";
 import { cn } from "@/lib/utils";
@@ -27,13 +17,15 @@ const MIN_ZOOM = 50;
 const MAX_ZOOM = 250;
 /** Small outset so strokes do not sit on top of the glyphs they outline. */
 const BOX_PAD = 0.0025;
+/** Above this many page heights from the top, the line tag sits above its box; else inside. */
+const TAG_FLIP_Y = 0.04;
 
-/** Legend copy for the receipt overlay. The colours come from `verdictTone`, so they always match the boxes. */
+/** Legend for the overlay. Colours come from `verdictTone`, so they always match the boxes. */
 const LEGEND: ReadonlyArray<{ status: VerdictStatus; label: string; hint: string }> = [
-  { status: "CRITICAL", label: "Overcharge / Error", hint: "Red: priced above the ceiling, billed twice, extra stay days, or a total that does not add up" },
-  { status: "WARNING", label: "Tax / Unbundled", hint: "Amber: GST slab anomaly or a consumable billed on top of a package" },
-  { status: "VERIFIED", label: "Verified fair", hint: "Green: matched to the catalogue and within the allowed rate" },
-  { status: "UNMATCHED", label: "Uncataloged", hint: "Gray: no reference catalogue match, so no ceiling to check against" },
+  { status: "CRITICAL", label: "Critical", hint: "Above the ceiling price, billed twice, extra stay days, or a total that does not add up" },
+  { status: "WARNING", label: "Warning", hint: "Wrong GST slab, or a consumable billed on top of a package" },
+  { status: "VERIFIED", label: "Fair", hint: "Matched to a rate schedule and within the allowed rate" },
+  { status: "UNMATCHED", label: "Unlisted", hint: "Not in any rate schedule, so there is no ceiling to check against" },
 ];
 
 interface DocumentInspectorProps {
@@ -55,6 +47,37 @@ interface ImageLoadResult {
   height: number;
 }
 
+function DockButton({
+  onClick,
+  disabled,
+  label,
+  pressed,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  label: string;
+  pressed?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-pressed={pressed}
+      title={label}
+      className={cn(
+        "flex h-6 min-w-6 items-center justify-center gap-1 rounded px-1 text-[12px] text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent",
+        pressed && "text-fg",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function DocumentInspector({
   jobId,
   totalPages,
@@ -73,6 +96,7 @@ export function DocumentInspector({
   const [fitWidth, setFitWidth] = useState(true);
   const [zoom, setZoom] = useState(100);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [showBoxes, setShowBoxes] = useState(true);
 
   const src = `${getPageImageUrl(jobId, page)}${reloadKey ? `?r=${reloadKey}` : ""}`;
 
@@ -110,9 +134,10 @@ export function DocumentInspector({
     return () => observer.disconnect();
   }, []);
 
-  const fitPixels = Math.max(160, viewportWidth - 32);
+  const fitPixels = Math.max(160, viewportWidth - 48);
   const physicalWidth = natural ? natural.width * CSS_PX_PER_IMAGE_PX : null;
   const displayWidth = fitWidth || physicalWidth === null ? fitPixels : (physicalWidth * zoom) / 100;
+  const displayHeight = natural ? (displayWidth * natural.height) / natural.width : 0;
   const effectiveZoom = physicalWidth ? Math.round((displayWidth / physicalWidth) * 100) : zoom;
 
   const stepZoom = useCallback(
@@ -173,239 +198,191 @@ export function DocumentInspector({
   }, [selectedOnPage, imageState, displayWidth]);
 
   const labelRow = (hoveredId ? pageRows.find((row) => row.id === hoveredId) : null) ?? selectedOnPage;
+  const overlayVisible = showBoxes && imageState === "ready";
+
+  const tagBelowTop = labelRow?.item.bbox ? labelRow.item.bbox.y1 < TAG_FLIP_Y : false;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas">
-      {/* Toolbar */}
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line bg-panel px-2">
-        <span className="pr-2 pl-1 text-[11px] font-medium tracking-[0.12em] text-zinc-500">DOCUMENT</span>
-        <div className="h-4 w-px bg-line" />
-        <button
-          type="button"
-          onClick={() => stepZoom(-1)}
-          disabled={!fitWidth && zoom <= MIN_ZOOM}
-          className="rounded p-1 text-zinc-400 hover:bg-hover hover:text-zinc-100 disabled:opacity-30"
-          aria-label="Zoom out"
-          title="Zoom out"
-        >
-          <ZoomOut size={14} />
-        </button>
-        <span className="num w-11 text-center text-[11.5px] text-zinc-300">{effectiveZoom}%</span>
-        <button
-          type="button"
-          onClick={() => stepZoom(1)}
-          disabled={!fitWidth && zoom >= MAX_ZOOM}
-          className="rounded p-1 text-zinc-400 hover:bg-hover hover:text-zinc-100 disabled:opacity-30"
-          aria-label="Zoom in"
-          title="Zoom in"
-        >
-          <ZoomIn size={14} />
-        </button>
-        <button
-          type="button"
-          onClick={() => setFitWidth((value) => !value)}
-          className={cn(
-            "ml-1 flex h-6 items-center gap-1 rounded border px-1.5 text-[11px]",
-            fitWidth
-              ? "border-line-strong bg-elevated text-zinc-100"
-              : "border-line text-zinc-400 hover:bg-hover hover:text-zinc-100",
+    <div className="@container flex h-full min-h-0 flex-col bg-recessed">
+      {/* Legend + hint */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-line-subtle bg-chrome px-3 text-[11px]">
+        <ul className="flex min-w-0 items-center gap-3 overflow-hidden" aria-label="Box colour legend">
+          {LEGEND.map(({ status, label, hint }) => (
+            <li key={status} className="flex shrink-0 items-center gap-1.5 text-fg-2" title={hint}>
+              <span className="size-1.5 rounded-full" style={{ backgroundColor: verdictTone(status).hex }} />
+              {label}
+              <span className="num text-fg-3">{statusCounts[status]}</span>
+            </li>
+          ))}
+        </ul>
+        <span className="hidden shrink-0 text-fg-3 @[440px]:inline">
+          {unplacedCount > 0 ? (
+            <>
+              <span className="num">{unplacedCount}</span> line{unplacedCount === 1 ? "" : "s"} not located
+            </>
+          ) : (
+            "Click box to inspect"
           )}
-          aria-pressed={fitWidth}
-          title="Fit page to pane width"
-        >
-          <MoveHorizontal size={12} /> Fit
-        </button>
-
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onPageChange(page - 1)}
-            disabled={page <= 1}
-            className="rounded p-1 text-zinc-400 hover:bg-hover hover:text-zinc-100 disabled:opacity-30"
-            aria-label="Previous page"
-            title="Previous page  ["
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <span className="num min-w-12 text-center text-[11.5px] text-zinc-300">
-            {page} <span className="text-zinc-600">/</span> {totalPages}
-          </span>
-          <button
-            type="button"
-            onClick={() => onPageChange(page + 1)}
-            disabled={page >= totalPages}
-            className="rounded p-1 text-zinc-400 hover:bg-hover hover:text-zinc-100 disabled:opacity-30"
-            aria-label="Next page"
-            title="Next page  ]"
-          >
-            <ChevronRight size={14} />
-          </button>
-          <div className="mx-1 h-4 w-px bg-line" />
-          <a
-            href={getOriginalFileUrl(jobId)}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded p-1 text-zinc-400 hover:bg-hover hover:text-zinc-100"
-            aria-label="Open original document"
-            title="Open original document"
-          >
-            <ExternalLink size={13} />
-          </a>
-        </div>
+        </span>
       </div>
 
-      {/* Interaction hint: generic until a line is picked, then names the selection. */}
-      <div className="flex h-6 shrink-0 items-center gap-1.5 border-b border-line bg-well px-2.5 text-[10.5px] text-zinc-500">
-        <MousePointerClick size={11} className="shrink-0 text-zinc-600" />
-        {selectedRow ? (
-          <span className="truncate">
-            <span className="num text-zinc-300">L{padLine(selectedRow.lineNumber)}</span> selected
-            {selectedRow.pageNumber !== page && (
-              <>
-                {" "}
-                · on page <span className="num text-zinc-300">{selectedRow.pageNumber}</span>
-              </>
-            )}
-            {selectedRow.pageNumber === page && !selectedRow.item.bbox && " · no coordinates on this page"}
-            {" "}· proof below the ledger ·{" "}
-            <kbd className="num rounded-sm border border-line px-1 text-zinc-400">Esc</kbd> to clear
-          </span>
-        ) : (
-          <span className="truncate">
-            Click any highlighted box on the receipt or select a row on the right to inspect
-          </span>
-        )}
-      </div>
+      {/* Stage: the page sits on a dark recessed stage; the dock floats over it */}
+      <div className="relative min-h-0 flex-1">
+        <div ref={viewportRef} className="absolute inset-0 overflow-auto">
+          <div className="flex min-h-full min-w-max items-start justify-center p-6 pb-16">
+            <div
+              ref={sheetRef}
+              className={cn(
+                "relative h-fit shrink-0 bg-white shadow-[0_16px_48px_rgba(0,0,0,0.65)] ring-1 ring-white/[0.08]",
+                imageState !== "ready" && "aspect-[1/1.414] bg-surface",
+              )}
+              style={{ width: displayWidth }}
+            >
+              <img
+                key={src}
+                src={src}
+                alt={`Page ${page} of ${totalPages}`}
+                draggable={false}
+                className={cn("block h-auto w-full select-none", imageState !== "ready" && "hidden")}
+                ref={imageRef}
+                onLoad={(event) => markLoaded(event.currentTarget)}
+                onError={() => setLoadResult({ src, outcome: "error", width: 0, height: 0 })}
+              />
 
-      {/* Viewport */}
-      <div ref={viewportRef} className="relative min-h-0 flex-1 overflow-auto">
-        <div className="flex min-h-full min-w-max justify-center p-4">
-          <div
-            ref={sheetRef}
-            className={cn(
-              "relative h-fit shrink-0 rounded-sm bg-white shadow-[0_0_0_1px_#27272a,0_12px_32px_rgba(0,0,0,0.55)]",
-              imageState !== "ready" && "min-h-64 bg-panel",
-            )}
-            style={{ width: displayWidth }}
-          >
-            <img
-              key={src}
-              src={src}
-              alt={`Page ${page} of ${totalPages}`}
-              draggable={false}
-              className={cn("block h-auto w-full select-none", imageState !== "ready" && "opacity-0")}
-              ref={imageRef}
-              onLoad={(event) => markLoaded(event.currentTarget)}
-              onError={() => setLoadResult({ src, outcome: "error", width: 0, height: 0 })}
-            />
+              {overlayVisible && (
+                <svg
+                  className="pointer-events-none absolute inset-0 size-full"
+                  viewBox="0 0 1 1"
+                  preserveAspectRatio="none"
+                  aria-label="Line item boxes"
+                >
+                  {pageRows.map((row) => {
+                    const box = row.item.bbox;
+                    if (!box) return null;
+                    const tone = verdictTone(row.status);
+                    const selected = row.id === selectedRowId;
+                    const hovered = row.id === hoveredId;
+                    const x = Math.max(0, box.x1 - BOX_PAD);
+                    const y = Math.max(0, box.y1 - BOX_PAD);
+                    const width = Math.min(1, box.x2 + BOX_PAD) - x;
+                    const height = Math.min(1, box.y2 + BOX_PAD) - y;
+                    return (
+                      <rect
+                        key={row.id}
+                        x={x}
+                        y={y}
+                        width={width}
+                        height={height}
+                        fill={tone.hex}
+                        fillOpacity={selected ? 0.12 : hovered ? 0.1 : 0.04}
+                        stroke={tone.hex}
+                        strokeOpacity={selected || hovered ? 1 : 0.55}
+                        strokeWidth={selected ? 2 : hovered ? 1.5 : 1}
+                        vectorEffect="non-scaling-stroke"
+                        className="pointer-events-auto cursor-pointer"
+                        onClick={() => onSelectRow(row.id)}
+                        onPointerEnter={() => setHoveredId(row.id)}
+                        onPointerLeave={() => setHoveredId((current) => (current === row.id ? null : current))}
+                      >
+                        <title>{`#${padLine(row.lineNumber)} · ${tone.label}${
+                          isPositive(row.overcharge) ? ` · +${formatMoney(row.overcharge, currency)}` : ""
+                        }\n${row.item.raw_description}`}</title>
+                      </rect>
+                    );
+                  })}
+                </svg>
+              )}
 
-            {imageState === "ready" && (
-              <svg
-                className="pointer-events-none absolute inset-0 size-full"
-                viewBox="0 0 1 1"
-                preserveAspectRatio="none"
-                aria-label="Line item bounding boxes"
-              >
-                {pageRows.map((row) => {
-                  const box = row.item.bbox;
-                  if (!box) return null;
-                  const tone = verdictTone(row.status);
-                  const selected = row.id === selectedRowId;
-                  const hovered = row.id === hoveredId;
-                  const x = Math.max(0, box.x1 - BOX_PAD);
-                  const y = Math.max(0, box.y1 - BOX_PAD);
-                  const width = Math.min(1, box.x2 + BOX_PAD) - x;
-                  const height = Math.min(1, box.y2 + BOX_PAD) - y;
-                  return (
-                    <rect
-                      key={row.id}
-                      x={x}
-                      y={y}
-                      width={width}
-                      height={height}
-                      fill={tone.hex}
-                      fillOpacity={selected ? 0.16 : hovered ? 0.12 : 0.06}
-                      stroke={tone.hex}
-                      strokeOpacity={selected || hovered ? 1 : 0.7}
-                      strokeWidth={selected ? 2 : 1}
-                      vectorEffect="non-scaling-stroke"
-                      className={cn("pointer-events-auto cursor-pointer", selected && "bbox-pulse")}
-                      onClick={() => onSelectRow(row.id)}
-                      onPointerEnter={() => setHoveredId(row.id)}
-                      onPointerLeave={() => setHoveredId((current) => (current === row.id ? null : current))}
-                    >
-                      <title>{`Line ${row.lineNumber}: ${row.item.raw_description}`}</title>
-                    </rect>
-                  );
-                })}
-              </svg>
-            )}
-
-            {imageState === "ready" && labelRow?.item.bbox && (
-              // Line tag in the page margin, left of the box, so it never covers bill text.
-              <div
-                className="pointer-events-none absolute z-10 -translate-x-full -translate-y-1/2 pr-1"
-                style={{
-                  left: `${Math.max(0, labelRow.item.bbox.x1 - BOX_PAD) * 100}%`,
-                  top: `${((labelRow.item.bbox.y1 + labelRow.item.bbox.y2) / 2) * 100}%`,
-                }}
-                title={
-                  isPositive(labelRow.overcharge)
-                    ? `Overcharge +${formatMoney(labelRow.overcharge, currency)}`
-                    : undefined
-                }
-              >
+              {overlayVisible && labelRow?.item.bbox && (
                 <div
-                  className="num rounded-sm px-1 text-[10px] leading-4 whitespace-nowrap text-white"
-                  style={{ backgroundColor: verdictTone(labelRow.status).hex }}
+                  className="pointer-events-none absolute z-10"
+                  style={{
+                    left: `${Math.max(0, labelRow.item.bbox.x1 - BOX_PAD) * 100}%`,
+                    top: `${Math.max(0, labelRow.item.bbox.y1 - BOX_PAD) * 100}%`,
+                    transform: tagBelowTop ? "translate(2px, 2px)" : "translateY(calc(-100% - 3px))",
+                  }}
                 >
-                  L{padLine(labelRow.lineNumber)}
+                  <div
+                    className="num flex items-center gap-1 rounded-sm border bg-surface px-1 text-[11px] leading-4 whitespace-nowrap text-fg shadow-[0_2px_6px_rgba(0,0,0,0.35)]"
+                    style={{ borderColor: verdictTone(labelRow.status).hex }}
+                  >
+                    <span className="size-1.5 rounded-full" style={{ backgroundColor: verdictTone(labelRow.status).hex }} />
+                    #{padLine(labelRow.lineNumber)}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {imageState === "loading" && (
-              <div className="absolute inset-0 flex min-h-64 items-center justify-center bg-panel text-zinc-500">
-                <LoaderCircle size={16} className="animate-spin" />
-              </div>
-            )}
-            {imageState === "error" && (
-              <div className="flex min-h-64 flex-col items-center justify-center gap-2 bg-panel text-[12px] text-zinc-400">
-                Page {page} could not be rendered.
-                <button
-                  type="button"
-                  onClick={() => setReloadKey((value) => value + 1)}
-                  className="flex items-center gap-1.5 rounded border border-line px-2 py-1 text-zinc-300 hover:bg-hover"
-                >
-                  <RotateCcw size={12} /> Retry
-                </button>
-              </div>
-            )}
+              {imageState === "loading" && (
+                <div className="absolute inset-0 flex flex-col gap-3 p-[8%]" aria-label="Loading page">
+                  <span className="h-3 w-1/2 rounded-sm bg-white/[0.06]" />
+                  <span className="h-2 w-1/3 rounded-sm bg-white/[0.04]" />
+                  <span className="mt-6 h-2 w-full rounded-sm bg-white/[0.04]" />
+                  <span className="h-2 w-full rounded-sm bg-white/[0.04]" />
+                  <span className="h-2 w-5/6 rounded-sm bg-white/[0.04]" />
+                  <span className="h-2 w-full rounded-sm bg-white/[0.04]" />
+                </div>
+              )}
+              {imageState === "error" && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[12px] text-fg-2">
+                  Page {page} could not be displayed.
+                  <button
+                    type="button"
+                    onClick={() => setReloadKey((value) => value + 1)}
+                    className="flex h-7 items-center gap-1.5 rounded border border-line px-2.5 text-fg transition-colors hover:border-line-strong hover:bg-hover"
+                  >
+                    <RotateCcw size={12} /> Retry
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Legend: what each box colour on the receipt means, with this page's counts. */}
-      <div
-        className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-panel px-3 py-1 text-[10.5px] text-zinc-500"
-        aria-label="Bounding box colour legend"
-      >
-        <span className="font-medium tracking-[0.12em] text-zinc-600">BOXES</span>
-        {LEGEND.map(({ status, label, hint }) => (
-          <span key={status} className="flex items-center gap-1.5" title={hint}>
-            <span
-              className="size-2 rounded-[2px] border"
-              style={{ borderColor: verdictTone(status).hex, backgroundColor: `${verdictTone(status).hex}26` }}
-            />
-            {label}
-            <span className="num text-zinc-400">{statusCounts[status]}</span>
+        {/* Floating control dock */}
+        <div
+          role="toolbar"
+          aria-label="Document controls"
+          className="absolute bottom-3 left-1/2 z-20 flex h-8 max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-md border border-white/[0.12] bg-surface/95 px-1.5 shadow-lg"
+        >
+          <DockButton onClick={() => stepZoom(-1)} disabled={!fitWidth && zoom <= MIN_ZOOM} label="Zoom out">
+            <ZoomOut size={14} />
+          </DockButton>
+          <button
+            type="button"
+            onClick={() => {
+              setFitWidth(false);
+              setZoom(100);
+            }}
+            className="num h-6 w-11 shrink-0 rounded text-center text-[11.5px] text-fg transition-colors hover:bg-hover"
+            title="Actual size (100%)"
+          >
+            {effectiveZoom}%
+          </button>
+          <DockButton onClick={() => stepZoom(1)} disabled={!fitWidth && zoom >= MAX_ZOOM} label="Zoom in">
+            <ZoomIn size={14} />
+          </DockButton>
+          <DockButton onClick={() => setFitWidth((value) => !value)} pressed={fitWidth} label="Fit page to width">
+            <span className="px-0.5">Fit</span>
+          </DockButton>
+          <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.1]" />
+          <DockButton
+            onClick={() => setShowBoxes((value) => !value)}
+            pressed={showBoxes}
+            label={showBoxes ? "Hide boxes" : "Show boxes"}
+          >
+            {showBoxes ? <Eye size={14} /> : <EyeOff size={14} />}
+          </DockButton>
+          <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.1]" />
+          <DockButton onClick={() => onPageChange(page - 1)} disabled={page <= 1} label="Previous page ( [ )">
+            <ChevronLeft size={14} />
+          </DockButton>
+          <span className="num shrink-0 px-1 text-[11.5px] whitespace-nowrap text-fg-2">
+            <span className="text-fg">{page}</span> / {totalPages}
           </span>
-        ))}
-        {unplacedCount > 0 && (
-          <span className="ml-auto">
-            <span className="num text-zinc-400">{unplacedCount}</span> line{unplacedCount === 1 ? "" : "s"} without coordinates
-          </span>
-        )}
+          <DockButton onClick={() => onPageChange(page + 1)} disabled={page >= totalPages} label="Next page ( ] )">
+            <ChevronRight size={14} />
+          </DockButton>
+        </div>
       </div>
     </div>
   );

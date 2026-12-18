@@ -1,10 +1,12 @@
 "use client";
 
-import { Check, Copy, Download, FileWarning, LoaderCircle, RotateCcw, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Copy, Download, Printer, RotateCcw, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { ApiError, getDisputeLetter } from "@/lib/api";
-import { formatMoney, isPositive, shortId } from "@/lib/format";
+import { displayName, formatMoney, isPositive, shortId } from "@/lib/format";
+import { parseNotice, type Inline, type NoticeBlock } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import type { AuditReportResponse, DisputeLetterResponse } from "@/types/forensics";
 
@@ -15,24 +17,7 @@ interface DisputeDossierDrawerProps {
   polishAvailable: boolean;
 }
 
-const COPIED_MS = 1800;
-
-interface SheetBlock {
-  table: boolean;
-  text: string;
-}
-
-/** Group the notice into pipe-table blocks (kept unwrapped, aligned) and prose blocks (wrapped). */
-function sheetBlocks(markdown: string): SheetBlock[] {
-  const blocks: SheetBlock[] = [];
-  for (const line of markdown.split("\n")) {
-    const table = line.trimStart().startsWith("|");
-    const last = blocks.at(-1);
-    if (last && last.table === table) last.text += `\n${line}`;
-    else blocks.push({ table, text: line });
-  }
-  return blocks;
-}
+const COPIED_MS = 2000;
 
 function noticeFilename(report: AuditReportResponse): string {
   const base = (report.invoice_number ?? shortId(report.job_id))
@@ -41,9 +26,148 @@ function noticeFilename(report: AuditReportResponse): string {
   return `dispute-notice-${base || shortId(report.job_id)}.md`;
 }
 
+/** Inline runs; amounts inside the text keep tabular figures via the parent's font settings. */
+function Runs({ runs }: { runs: Inline[] }) {
+  return (
+    <>
+      {runs.map((run, index) =>
+        run.bold ? <strong key={index}>{run.text}</strong> : <Fragment key={index}>{run.text}</Fragment>,
+      )}
+    </>
+  );
+}
+
 /**
- * Slide-over with the billing-dispute notice built by `app/services/dispute_generator.py`.
- * Every figure in the letter comes from the audit report; this panel only displays it.
+ * The notice as a document. `variant="screen"` is the dark editorial sheet; `variant="print"`
+ * is unstyled semantic HTML that the print stylesheet sets in black ink on white paper.
+ */
+function NoticeDocument({ blocks, variant }: { blocks: NoticeBlock[]; variant: "screen" | "print" }) {
+  const screen = variant === "screen";
+  return (
+    <>
+      {blocks.map((block, index) => {
+        switch (block.kind) {
+          case "heading": {
+            const content = <Runs runs={block.inline} />;
+            if (block.level <= 1) {
+              return (
+                <h1 key={index} className={cn(screen && "mb-4 text-[18px] font-medium tracking-[-0.02em] text-fg")}>
+                  {content}
+                </h1>
+              );
+            }
+            return (
+              <h2 key={index} className={cn(screen && "mt-7 mb-2 text-[13px] font-medium text-fg")}>
+                {content}
+              </h2>
+            );
+          }
+          case "paragraph":
+            return (
+              <p key={index} className={cn(screen && "mb-3 text-[13px] leading-relaxed text-[#D4D4D8] [&_strong]:font-medium [&_strong]:text-fg")}>
+                {block.lines.map((line, lineIndex) => (
+                  <Fragment key={lineIndex}>
+                    {lineIndex > 0 && <br />}
+                    <Runs runs={line} />
+                  </Fragment>
+                ))}
+              </p>
+            );
+          case "list": {
+            const items = block.items.map((item, itemIndex) => (
+              <li key={itemIndex} className={cn(screen && "pl-1")}>
+                <Runs runs={item} />
+              </li>
+            ));
+            const listClass = cn(screen && "mb-3 flex flex-col gap-1 pl-5 text-[13px] leading-relaxed text-[#D4D4D8] marker:text-fg-3");
+            return block.ordered ? (
+              <ol key={index} className={cn(listClass, screen && "list-decimal")}>
+                {items}
+              </ol>
+            ) : (
+              <ul key={index} className={cn(listClass, screen && "list-disc")}>
+                {items}
+              </ul>
+            );
+          }
+          case "table": {
+            const cellClass = (column: number, head: boolean): string =>
+              cn(
+                screen && "border-b border-white/[0.06] px-2.5 py-1.5 align-top",
+                screen && (head ? "text-[11px] font-medium text-fg-2" : "text-[12px] text-fg"),
+                screen && (block.align[column] === "right" ? "num text-right whitespace-nowrap" : "text-left"),
+              );
+            const headerEmpty = block.header.every((cell) => cell.every((run) => run.text.trim() === ""));
+            return (
+              <div key={index} className={cn(screen && "mb-4 overflow-x-auto rounded-md border border-white/[0.08]")}>
+                <table className={cn(screen && "w-full border-collapse [&_strong]:font-medium")}>
+                  {!headerEmpty && (
+                    <thead className={cn(screen && "bg-white/[0.02]")}>
+                      <tr>
+                        {block.header.map((cell, column) => (
+                          <th key={column} data-align={block.align[column]} className={cellClass(column, true)}>
+                            <Runs runs={cell} />
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                  )}
+                  <tbody>
+                    {block.rows.map((row, rowIndex) => (
+                      <tr key={rowIndex} className={cn(screen && "last:[&>td]:border-b-0")}>
+                        {row.map((cell, column) => (
+                          <td key={column} data-align={block.align[column]} className={cellClass(column, false)}>
+                            <Runs runs={cell} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          }
+        }
+        return null;
+      })}
+    </>
+  );
+}
+
+function ToolbarButton({
+  onClick,
+  disabled,
+  children,
+  primary,
+  title,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+  primary?: boolean;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      className={cn(
+        "flex h-7 items-center gap-1.5 rounded px-2.5 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        primary
+          ? "bg-cta font-medium text-cta-fg hover:bg-cta-hover"
+          : "border border-line text-fg hover:border-line-strong hover:bg-hover",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * Slide-over with the billing dispute notice built by `app/services/dispute_generator.py`.
+ * Every figure comes from the audit report; this panel only formats and exports it.
  */
 export function DisputeDossierDrawer({ report, onClose, polishAvailable }: DisputeDossierDrawerProps) {
   const [letter, setLetter] = useState<DisputeLetterResponse | null>(null);
@@ -66,13 +190,14 @@ export function DisputeDossierDrawer({ report, onClose, polishAvailable }: Dispu
       })
       .catch((cause: unknown) => {
         if (cause instanceof DOMException && cause.name === "AbortError") return;
-        setError(cause instanceof ApiError ? cause.message : "Could not build the dispute notice.");
+        setError(cause instanceof ApiError ? cause.message : "Could not prepare the dispute notice.");
         setLoading(false);
       });
     return () => controller.abort();
   }, [jobId, polish, reloadToken]);
 
   useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -81,7 +206,10 @@ export function DisputeDossierDrawer({ report, onClose, polishAvailable }: Dispu
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previous?.focus();
+    };
   }, [onClose]);
 
   useEffect(() => {
@@ -96,7 +224,7 @@ export function DisputeDossierDrawer({ report, onClose, polishAvailable }: Dispu
       await navigator.clipboard.writeText(letter.letter_markdown);
       setCopied(true);
     } catch {
-      setError("Clipboard access was blocked by the browser. Use Download instead.");
+      setError("The browser blocked clipboard access. Use Download instead.");
     }
   }, [letter]);
 
@@ -113,169 +241,171 @@ export function DisputeDossierDrawer({ report, onClose, polishAvailable }: Dispu
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }, [letter, report]);
 
+  const print = useCallback(() => {
+    if (letter) window.print();
+  }, [letter]);
+
+  // The print document lives directly under <body> so the print stylesheet can hide the app.
+  const [printHost, setPrintHost] = useState<HTMLElement | null>(null);
+  useEffect(() => setPrintHost(document.body), []);
+
+  const blocks = useMemo(() => (letter ? parseNotice(letter.letter_markdown) : []), [letter]);
   const disputed = letter?.total_disputed ?? report.total_overcharge;
+  const vendor = report.vendor_name ? displayName(report.vendor_name) : report.filename;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="overlay-in absolute inset-0 bg-black/60" onMouseDown={onClose} aria-hidden="true" />
+      <div className="fade-in absolute inset-0 bg-black/60" onMouseDown={onClose} aria-hidden="true" />
       <aside
         role="dialog"
         aria-modal="true"
         aria-labelledby="dossier-title"
-        className="slide-in-right inset-hairline relative flex h-full w-full max-w-[920px] flex-col border-l border-line bg-surface shadow-[-16px_0_48px_rgba(0,0,0,0.55)]"
+        className="sheet-in relative flex h-full w-full max-w-[680px] flex-col border-l border-white/[0.1] bg-surface shadow-[-16px_0_48px_rgba(0,0,0,0.5)]"
       >
-        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
-          <FileWarning size={15} className="shrink-0 text-critical" />
-          <div className="min-w-0 flex-1">
-            <h2 id="dossier-title" className="text-[11px] font-medium tracking-[0.12em] text-zinc-400 uppercase">
-              Dispute Dossier
-            </h2>
-            <p className="truncate text-[12px] text-zinc-200" title={letter?.subject}>
-              {letter?.subject ?? report.vendor_name ?? report.filename}
-            </p>
-          </div>
+        <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line-subtle px-4 py-2.5">
+          <h2 id="dossier-title" className="mr-auto text-[13px] font-medium text-fg">
+            Dispute Notice
+          </h2>
+          <ToolbarButton onClick={() => void copy()} disabled={!letter || loading}>
+            {copied ? <Check size={13} className="text-verified" /> : <Copy size={13} />}
+            {copied ? "Copied" : "Copy Text"}
+          </ToolbarButton>
+          <ToolbarButton onClick={download} disabled={!letter || loading}>
+            <Download size={13} />
+            Download .md
+          </ToolbarButton>
+          <ToolbarButton
+            onClick={print}
+            disabled={!letter || loading}
+            primary
+            title="Opens the print dialog with only the notice; choose “Save as PDF” for a PDF"
+          >
+            <Printer size={13} />
+            Print / Save PDF
+          </ToolbarButton>
           <button
             ref={closeRef}
             type="button"
             onClick={onClose}
-            className="rounded p-1.5 text-zinc-500 hover:bg-hover hover:text-zinc-200"
-            aria-label="Close dispute dossier"
+            className="ml-1 flex size-7 items-center justify-center rounded text-fg-3 transition-colors hover:bg-hover hover:text-fg"
+            aria-label="Close dispute notice (Esc)"
+            title="Close (Esc)"
           >
             <X size={15} />
           </button>
         </header>
 
-        {/* Figures */}
-        <dl className="grid shrink-0 grid-cols-3 gap-px border-b border-line bg-line">
-          {(
-            [
-              ["Billed", formatMoney(report.total_billed, report.currency), "text-zinc-100"],
-              ["Verified fair", formatMoney(report.total_verified_fair, report.currency), "text-verified"],
-              [
-                "Amount disputed",
-                formatMoney(disputed, report.currency),
-                isPositive(disputed) ? "text-critical font-medium" : "text-zinc-300",
-              ],
-            ] as const
-          ).map(([term, value, tone]) => (
-            <div key={term} className="bg-surface px-4 py-2.5">
-              <dt className="text-[10.5px] tracking-[0.12em] text-zinc-500 uppercase">{term}</dt>
-              <dd className={cn("num truncate text-[16px] leading-tight", tone)}>{value}</dd>
-            </div>
-          ))}
-        </dl>
-
-        {/* Toolbar */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-          <button
-            type="button"
-            onClick={() => void copy()}
-            disabled={!letter || loading}
-            className={cn(
-              "flex h-7 items-center gap-1.5 rounded border px-2.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-50",
-              copied
-                ? "border-verified/50 bg-verified/10 text-verified"
-                : "border-line text-zinc-300 hover:bg-hover hover:text-zinc-100",
-            )}
-          >
-            {copied ? <Check size={13} /> : <Copy size={13} />}
-            {copied ? "Copied" : "Copy to Clipboard"}
-          </button>
-          <button
-            type="button"
-            onClick={download}
-            disabled={!letter || loading}
-            className="flex h-7 items-center gap-1.5 rounded bg-zinc-100 px-2.5 text-[12px] font-medium text-zinc-950 hover:bg-white disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
-          >
-            <Download size={13} />
-            Download .md Notice
-          </button>
-          <span className="flex-1" />
-          {polishAvailable && (
-            <label
-              className="flex h-7 cursor-pointer items-center gap-2 rounded border border-line px-2.5 text-[12px] text-zinc-400 select-none hover:bg-hover"
-              title="Claude may rewrite the summary paragraph only. Any rewrite that changes a number is rejected."
-            >
-              <input
-                type="checkbox"
-                checked={polish}
-                onChange={(event) => setPolish(event.target.checked)}
-                className="size-3.5 accent-zinc-200"
-              />
-              Polish summary prose
-            </label>
-          )}
-          {letter && (
-            <span className="num text-[10.5px] tracking-wide text-zinc-600 uppercase">
-              summary: {letter.summary_source}
-            </span>
-          )}
-        </div>
-
-        {/* Document sheet */}
-        <div className="min-h-0 flex-1 overflow-auto bg-well p-4">
-          {loading && !letter ? (
-            <div className="flex h-full items-center justify-center gap-2 text-[12px] text-zinc-500">
-              <LoaderCircle size={14} className="animate-spin" /> Building notice from audit findings…
-            </div>
-          ) : error && !letter ? (
-            <div className="mx-auto max-w-md rounded-md border border-line bg-panel p-4">
-              <div className="mb-1 text-[11px] font-medium tracking-[0.12em] text-warning">NOTICE UNAVAILABLE</div>
-              <p className="text-[12px] text-zinc-300">{error}</p>
-              <button
-                type="button"
-                onClick={() => setReloadToken((token) => token + 1)}
-                className="mt-3 flex h-8 items-center gap-1.5 rounded border border-line px-3 text-[12px] text-zinc-300 hover:bg-hover"
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {/* Summary */}
+          <div className="border-b border-line-subtle px-5 py-4">
+            <p className="text-[12px] text-fg-3">
+              To <span className="text-fg-2">{vendor}</span>
+              {report.invoice_number && (
+                <>
+                  {" "}
+                  · Invoice <span className="num text-fg-2">{report.invoice_number}</span>
+                </>
+              )}
+            </p>
+            <p className="mt-1 text-[13px] leading-snug text-fg">{letter?.subject ?? "Preparing notice…"}</p>
+            <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
+              <div>
+                <dt className="text-[11px] text-fg-3">Amount disputed</dt>
+                <dd className={cn("num text-[18px] font-medium", isPositive(disputed) ? "text-critical" : "text-fg")}>
+                  {formatMoney(disputed, report.currency)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-fg-3">Billed</dt>
+                <dd className="num text-[18px] font-medium text-fg">{formatMoney(report.total_billed, report.currency)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-fg-3">Verified fair</dt>
+                <dd className="num text-[18px] font-medium text-fg">
+                  {formatMoney(report.total_verified_fair, report.currency)}
+                </dd>
+              </div>
+            </dl>
+            {polishAvailable && (
+              <label
+                className="mt-3 flex w-fit cursor-pointer items-center gap-2 text-[12px] text-fg-2 select-none hover:text-fg"
+                title="Claude may reword the summary paragraph only. Any rewrite that changes a number is rejected."
               >
-                <RotateCcw size={13} /> Retry
-              </button>
-            </div>
-          ) : letter ? (
-            <article
-              className={cn(
-                "inset-hairline mx-auto max-w-[860px] rounded-md border border-line bg-panel px-6 py-5 transition-opacity",
-                loading && "opacity-60",
-              )}
-            >
-              {error && (
-                <div role="alert" className="mb-3 rounded border border-warning/40 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
-                  {error}
-                </div>
-              )}
-              {sheetBlocks(letter.letter_markdown).map((block, index) => (
-                <pre
-                  key={index}
-                  className={cn(
-                    "num font-mono leading-[1.65]",
-                    block.table
-                      ? "my-3 overflow-x-auto text-[10.5px] whitespace-pre text-zinc-200"
-                      : "text-[11.5px] whitespace-pre-wrap text-zinc-300",
-                  )}
-                >
-                  {block.text}
-                </pre>
-              ))}
-            </article>
-          ) : null}
-        </div>
+                <input
+                  type="checkbox"
+                  checked={polish}
+                  onChange={(event) => setPolish(event.target.checked)}
+                  className="size-3.5 accent-[#EDEDEF]"
+                />
+                Polish summary wording
+              </label>
+            )}
+          </div>
 
-        {letter && letter.citations.length > 0 && (
-          <footer className="shrink-0 border-t border-line px-4 py-2.5">
-            <div className="mb-1 text-[10.5px] tracking-[0.12em] text-zinc-500 uppercase">Regulatory sources cited</div>
-            <ul className="flex flex-wrap gap-1.5">
-              {letter.citations.map((citation) => (
-                <li
-                  key={citation}
-                  className="num max-w-full truncate rounded-sm border border-line bg-well px-1.5 py-0.5 text-[10.5px] text-zinc-400"
-                  title={citation}
+          {/* Document */}
+          <div className="p-5">
+            {loading && !letter ? (
+              <div className="flex flex-col gap-3 rounded-lg border border-white/[0.06] bg-[#0E0E11] p-6" aria-label="Loading notice">
+                <span className="h-3.5 w-2/3 rounded-sm bg-white/[0.06]" />
+                <span className="h-2.5 w-full rounded-sm bg-white/[0.04]" />
+                <span className="h-2.5 w-5/6 rounded-sm bg-white/[0.04]" />
+                <span className="mt-4 h-2.5 w-full rounded-sm bg-white/[0.04]" />
+                <span className="h-2.5 w-4/5 rounded-sm bg-white/[0.04]" />
+              </div>
+            ) : error && !letter ? (
+              <div className="rounded-md border border-critical-line bg-critical-soft p-4">
+                <div className="text-[12px] font-medium text-critical">Notice unavailable</div>
+                <p className="mt-1 text-[12px] text-fg">{error}</p>
+                <button
+                  type="button"
+                  onClick={() => setReloadToken((token) => token + 1)}
+                  className="mt-3 flex h-7 items-center gap-1.5 rounded border border-line px-2.5 text-[12px] text-fg transition-colors hover:border-line-strong hover:bg-hover"
                 >
-                  {citation}
-                </li>
-              ))}
-            </ul>
-          </footer>
-        )}
+                  <RotateCcw size={12} /> Retry
+                </button>
+              </div>
+            ) : letter ? (
+              <article
+                className={cn(
+                  "rounded-lg border border-white/[0.06] bg-[#0E0E11] px-6 py-6 transition-opacity",
+                  loading && "opacity-60",
+                )}
+              >
+                {error && (
+                  <div role="alert" className="mb-4 rounded-md border border-critical-line bg-critical-soft px-3 py-2 text-[12px] text-fg">
+                    {error}
+                  </div>
+                )}
+                <NoticeDocument blocks={blocks} variant="screen" />
+                {letter.citations.length > 0 && (
+                  <div className="mt-6 border-t border-white/[0.06] pt-3">
+                    <div className="mb-1.5 text-[11px] font-medium text-fg-2">Sources cited</div>
+                    <ul className="flex flex-col gap-1 text-[11.5px] leading-snug text-fg-3">
+                      {letter.citations.map((citation) => (
+                        <li key={citation} className="break-words">
+                          {citation}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </article>
+            ) : null}
+          </div>
+        </div>
       </aside>
+
+      {printHost &&
+        letter &&
+        createPortal(
+          <div className="print-root" aria-hidden="true">
+            <NoticeDocument blocks={blocks} variant="print" />
+            {letter.citations.length > 0 && (
+              <div className="print-citations">Sources cited: {letter.citations.join(" · ")}</div>
+            )}
+          </div>,
+          printHost,
+        )}
     </div>
   );
 }

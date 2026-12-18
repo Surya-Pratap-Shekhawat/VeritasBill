@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Final, Literal
 
@@ -44,6 +45,14 @@ TAX_DELTA_MIN: Final = Decimal("0.05")
 GRAND_TOTAL_TOLERANCE: Final = Decimal("1.00")
 
 DAY_UNIT: Final = "DAY"
+
+# 56th GST Council: medicines (HSN 3003/3004), dressings (3005/3006) and medical devices
+# (9018-9022) moved from 12% to 5% for supplies on or after 22 Sept 2025. A bill dated
+# before that may still lawfully carry 12% on those lines.
+GST_RATE_REFORM_DATE: Final = date(2025, 9, 22)
+REFORMED_GST_RATE: Final = Decimal("5.00")
+LEGACY_GST_RATE: Final = Decimal("12.00")
+GST_REFORM_CATEGORIES: Final = frozenset({ItemCategory.PHARMACY, ItemCategory.CONSUMABLE})
 STRICT_DUPLICATE_CATEGORIES: Final = frozenset(
     {ItemCategory.DIAGNOSTIC, ItemCategory.PROCEDURE, ItemCategory.AUTO_LABOR}
 )
@@ -141,6 +150,25 @@ def applied_tax_rate(item: ResolvedLineItem) -> Decimal | None:
     if item.tax_amount > 0 and base > 0:
         return money(item.tax_amount / base * HUNDRED)
     return None
+
+
+def statutory_tax_rate(item: ResolvedLineItem, invoice_date: date | None = None) -> Decimal | None:
+    """The highest GST rate the law allowed on this line on the invoice date.
+
+    The catalogue holds the current slab. For medicines and medical consumables now at 5%,
+    a bill dated before `GST_RATE_REFORM_DATE` was still lawfully taxed at 12%. Without a
+    date the current slab applies.
+    """
+    expected = item.expected_tax_rate
+    if (
+        expected is not None
+        and invoice_date is not None
+        and invoice_date < GST_RATE_REFORM_DATE
+        and item.category in GST_REFORM_CATEGORIES
+        and expected == REFORMED_GST_RATE
+    ):
+        return LEGACY_GST_RATE
+    return expected
 
 
 def ceiling_for(item: ResolvedLineItem) -> Decimal | None:
@@ -280,10 +308,16 @@ def check_price_ceilings(
         ceiling = ceiling_for(item)
         if ceiling is None or item.unit_price <= ceiling + CEILING_TOLERANCE:
             continue
-        billed_base = money(item.quantity * item.unit_price)
+        listed_base = money(item.quantity * item.unit_price)
+        # What was actually charged before tax: a discount or coupon printed on the line
+        # (line total below qty x price) counts, so a line discounted to or below the
+        # ceiling value is not an overcharge.
+        tax_inside = item.tax_amount if billing_convention(item) == "EXCLUSIVE" else ZERO
+        billed_base = min(listed_base, max(ZERO, item.line_total - tax_inside))
         fair_base = money(item.quantity * ceiling)
         if billed_base <= fair_base:
             continue
+        discounted = " after the discount shown on the bill" if billed_base < listed_base else ""
         unit = item.resolved_unit_of_measure or "unit"
         findings.append(
             _finding(
@@ -297,7 +331,7 @@ def check_price_ceilings(
                     f"billed {unit}, above the regulated ceiling of "
                     f"{fmt(ceiling, currency)} for '{_canonical(item)}' "
                     f"({item.regulatory_source}). Over {item.quantity.normalize():f} unit(s): "
-                    f"billed {fmt(billed_base, currency)} vs. ceiling value "
+                    f"billed {fmt(billed_base, currency)}{discounted} vs. ceiling value "
                     f"{fmt(fair_base, currency)}."
                 ),
                 citation=_reference_citation(item),
@@ -311,10 +345,13 @@ def check_price_ceilings(
 # --------------------------------------------------------------------------------------
 
 
-def check_tax_slabs(items: Sequence[ResolvedLineItem], currency: str) -> list[RuleFindingOut]:
+def check_tax_slabs(
+    items: Sequence[ResolvedLineItem], currency: str, invoice_date: date | None = None
+) -> list[RuleFindingOut]:
+    """GST above the item's statutory slab on the invoice date (see `statutory_tax_rate`)."""
     findings: list[RuleFindingOut] = []
     for item in items:
-        expected_rate = item.expected_tax_rate
+        expected_rate = statutory_tax_rate(item, invoice_date)
         if item.matched_reference_id is None or expected_rate is None:
             continue
         applied = applied_tax_rate(item)
@@ -399,8 +436,8 @@ def check_unbundled_consumables(
 # --------------------------------------------------------------------------------------
 
 
-def _normalised_description(raw: str) -> str:
-    return " ".join(raw.strip().upper().split())
+def _normalised_description(raw: str | None) -> str:
+    return " ".join((raw or "").strip().upper().split())
 
 
 def check_duplicate_charges(
@@ -418,6 +455,8 @@ def check_duplicate_charges(
     findings: list[RuleFindingOut] = []
     seen: dict[tuple[object, ...], ResolvedLineItem] = {}
     for item in items:
+        if item.quantity <= 0:
+            continue
         key: tuple[object, ...] | None
         if item.matched_reference_id is not None:
             if item.category in STRICT_DUPLICATE_CATEGORIES:
@@ -427,12 +466,8 @@ def check_duplicate_charges(
             else:
                 key = None
         else:
-            key = (
-                "RAW",
-                _normalised_description(item.raw_description),
-                item.quantity,
-                item.unit_price,
-            )
+            description = _normalised_description(item.raw_description)
+            key = ("RAW", description, item.quantity, item.unit_price) if description else None
         if key is None:
             continue
         original = seen.get(key)

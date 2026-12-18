@@ -1,18 +1,21 @@
 "use client";
 
-import { ChevronDown, ChevronUp, FileSearch, Scale, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { ConfidenceBadge, SeverityPill, VerdictPill } from "@/components/Badges";
 import {
   confidenceMeter,
   formatConfidence,
   formatMoney,
   formatPercent,
   formatQuantity,
-  humanizeCode,
   isPositive,
+  matchMethodLabel,
   padLine,
+  ruleLabel,
+  severityTone,
+  sourceLabel,
+  verdictTone,
 } from "@/lib/format";
 import type { LedgerRow } from "@/lib/ledger";
 import { cn } from "@/lib/utils";
@@ -29,292 +32,267 @@ interface LineForensicDrawerProps {
   open: boolean;
   onToggleOpen: () => void;
   onClear: () => void;
-  /** Fill the available height (mobile "Proof" tab) instead of the fixed bottom panel. */
-  fill?: boolean;
+  /** Move to the previous / next line in the ledger's on-screen order. */
+  onStep: (step: 1 | -1) => void;
 }
 
-function Section({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+function Column({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className={cn("min-w-0", className)}>
-      <h3 className="mb-2 text-[10.5px] font-medium tracking-[0.12em] text-zinc-500 uppercase">{title}</h3>
+    <section className="flex min-w-0 flex-col gap-3 p-4">
+      <h3 className="text-[11px] font-medium text-fg-2">{title}</h3>
       {children}
     </section>
   );
 }
 
-function Field({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) {
+function Row({ label, children, emphasis }: { label: string; children: ReactNode; emphasis?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-line/60 py-1 text-[12px] last:border-b-0">
-      <span className="shrink-0 text-zinc-500">{label}</span>
-      <span className={cn("min-w-0 truncate text-right text-zinc-200", mono && "num")}>{children}</span>
+    <div className="flex items-baseline justify-between gap-3 py-1 text-[12px]">
+      <span className="shrink-0 text-fg-3">{label}</span>
+      <span className={cn("num min-w-0 text-right break-words text-fg", emphasis)}>{children}</span>
     </div>
   );
 }
 
-/** Billed − fair = delta, exactly as the deterministic engine reported it. */
-function MathProof({
-  billed,
-  fair,
-  delta,
-  currency,
-  billedLabel = "Billed",
-  fairLabel = "Verified fair value",
-}: {
-  billed: string;
-  fair: string;
-  delta: string;
-  currency: string;
-  billedLabel?: string;
-  fairLabel?: string;
-}) {
-  const over = isPositive(delta);
+function ConfidenceBar({ value }: { value: string | null }) {
+  const width = confidenceMeter(value);
   return (
-    <div className="num rounded border border-line bg-canvas text-[12px]">
-      <div className="flex justify-between px-2.5 py-1.5">
-        <span className="font-sans text-zinc-500">{billedLabel}</span>
-        <span className="text-zinc-100">{formatMoney(billed, currency)}</span>
+    <div className="flex items-center gap-2.5">
+      <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+        <div className="h-full rounded-full bg-verified" style={{ width: `${width}%` }} />
       </div>
-      <div className="flex justify-between px-2.5 py-1.5">
-        <span className="font-sans text-zinc-500">− {fairLabel}</span>
-        <span className="text-zinc-300">{formatMoney(fair, currency)}</span>
-      </div>
-      <div
-        className={cn(
-          "flex justify-between border-t border-line px-2.5 py-1.5",
-          over ? "bg-critical/[0.06] text-critical" : "text-verified",
-        )}
-      >
-        <span className="font-sans">= {over ? "Overcharge" : "No excess"}</span>
-        <span className="font-medium">{formatMoney(delta, currency, { signed: over })}</span>
-      </div>
+      <span className="num w-12 text-right text-[12px] text-fg">{formatConfidence(value)}</span>
     </div>
   );
 }
 
-function FindingCard({ finding, currency }: { finding: RuleFindingOut; currency: string }) {
+function FindingList({ findings, currency }: { findings: RuleFindingOut[]; currency: string }) {
   return (
-    <li className="rounded border border-line bg-raised">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-2.5 py-1.5">
-        <SeverityPill severity={finding.severity} />
-        <span className="num text-[11.5px] text-zinc-200">{finding.rule_code}</span>
-        <span className="text-[11.5px] text-zinc-500">{humanizeCode(finding.rule_code)}</span>
-        <span className="num ml-auto text-[11.5px]">
-          <span className="text-zinc-500">{formatMoney(finding.billed_amount, currency)}</span>
-          <span className="px-1 text-zinc-600">→</span>
-          <span className="text-zinc-300">{formatMoney(finding.fair_amount, currency)}</span>
-          <span className={cn("pl-2", isPositive(finding.overcharge_delta) ? "text-critical" : "text-zinc-500")}>
-            {formatMoney(finding.overcharge_delta, currency, { signed: true })}
-          </span>
-        </span>
-      </div>
-      <p className="px-2.5 py-2 text-[12px] leading-relaxed text-zinc-300">{finding.explanation}</p>
-      {finding.citation && (
-        <div className="flex items-center gap-1.5 border-t border-line px-2.5 py-1.5 text-[11px] text-zinc-500">
-          <Scale size={11} className="shrink-0" />
-          <span className="num truncate" title={finding.citation}>
-            {finding.citation}
-          </span>
-        </div>
-      )}
-    </li>
+    <ul className="flex flex-col gap-4">
+      {findings.map((finding, index) => {
+        const tone = severityTone(finding.severity);
+        return (
+          <li key={finding.id ?? `${finding.rule_code}-${index}`} className="flex flex-col gap-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
+                <span className={cn("size-1.5 shrink-0 rounded-full", tone.dot)} />
+                {ruleLabel(finding.rule_code)}
+              </span>
+              {isPositive(finding.overcharge_delta) && (
+                <span className="num shrink-0 text-[12px] text-critical">
+                  {formatMoney(finding.overcharge_delta, currency, { signed: true })}
+                </span>
+              )}
+            </div>
+            <p className="text-[12px] leading-relaxed text-fg-2">{finding.explanation}</p>
+            {finding.citation && <p className="text-[11px] leading-snug break-words text-fg-3">{finding.citation}</p>}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
 function RowProof({ row, currency }: { row: LedgerRow; currency: string }) {
   const { item, verdict } = row;
   const reference = item.reference;
-  const box = item.bbox;
+  const delta = verdict?.overcharge_delta ?? "0.00";
+  const over = isPositive(delta);
   return (
-    <div className="grid gap-4 p-3 xl:grid-cols-3">
-      <Section title="Extraction · raw OCR">
-        <blockquote className="num mb-2 rounded border border-line bg-canvas px-2.5 py-2 text-[12px] break-words text-zinc-100">
-          “{item.raw_description}”
-        </blockquote>
-        <Field label="Quantity" mono>
-          {formatQuantity(item.quantity)}
-          {item.unit_of_measure && <span className="pl-1 text-zinc-500">{item.unit_of_measure}</span>}
-        </Field>
-        <Field label="Billed unit rate" mono>
-          {formatMoney(item.unit_price, currency)}
-        </Field>
-        <Field label="Tax" mono>
-          {item.tax_rate_applied != null ? formatPercent(item.tax_rate_applied) : "—"}
-          <span className="pl-1.5 text-zinc-500">{formatMoney(item.tax_amount, currency)}</span>
-        </Field>
-        <Field label="Printed line total" mono>
-          {formatMoney(item.line_total, currency)}
-        </Field>
-        <Field label="Position" mono>
-          P{item.page_number} · L{padLine(item.line_number)}
-        </Field>
-        <Field label="Bounding box" mono>
-          {box ? `${box.x1.toFixed(3)}, ${box.y1.toFixed(3)} → ${box.x2.toFixed(3)}, ${box.y2.toFixed(3)}` : "not located"}
-        </Field>
-      </Section>
-
-      <Section title="Resolution · regulation">
+    <>
+      <Column title="Extraction & Match">
+        <div className="num rounded-md border border-line-subtle bg-recessed px-2.5 py-2 text-[12px] break-words text-fg">
+          {item.raw_description}
+        </div>
         {reference ? (
-          <>
-            <div className="mb-2 rounded border border-line bg-canvas px-2.5 py-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="num text-[12px] text-zinc-100">{reference.sku_code}</span>
-                <ConfidenceBadge value={item.match_confidence} method={item.match_method} />
-              </div>
-              <div className="mt-1 text-[12px] text-zinc-300">{reference.canonical_name}</div>
-              <div className="mt-2 h-1 overflow-hidden rounded-full bg-line" title={`Confidence ${formatConfidence(item.match_confidence)}`}>
-                <div className="h-full bg-zinc-300" style={{ width: `${confidenceMeter(item.match_confidence)}%` }} />
+          <div className="flex flex-col gap-2">
+            <div>
+              <div className="text-[13px] leading-snug text-fg">{reference.canonical_name}</div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-fg-3">
+                <span className="num">{reference.sku_code}</span>
+                <span aria-hidden="true">·</span>
+                <span title={item.match_method ?? undefined}>{matchMethodLabel(item.match_method)}</span>
               </div>
             </div>
-            <Field label="Category">{humanizeCode(reference.category)}</Field>
-            <Field label="Regulatory source" mono>
-              {reference.regulatory_source}
-            </Field>
-            <Field label={`Ceiling / ${reference.unit_of_measure}`} mono>
-              {formatMoney(reference.ceiling_price, currency)}
-            </Field>
-            <Field label="Ceiling for billed unit" mono>
-              <span className={cn(row.rateAboveCeiling && "text-critical")}>
-                {formatMoney(row.ceiling, currency)}
-              </span>
-            </Field>
-            <Field label="Expected tax slab" mono>
-              {formatPercent(reference.expected_tax_rate)}
-            </Field>
-            <Field label="Bundled item">{reference.is_bundled_item ? "Yes — billable only inside a package" : "No"}</Field>
-          </>
+            <ConfidenceBar value={item.match_confidence} />
+          </div>
         ) : (
-          <div className="rounded border border-dashed border-line-strong px-2.5 py-3 text-[12px] leading-relaxed text-zinc-400">
-            No catalogue item cleared the resolver&apos;s confidence floor
+          <p className="text-[12px] leading-relaxed text-fg-2">
+            Not in any rate schedule
             {item.match_confidence ? (
               <>
                 {" "}
-                (best <span className="num">{formatConfidence(item.match_confidence)}</span>)
+                (closest match <span className="num">{formatConfidence(item.match_confidence)}</span>)
               </>
             ) : null}
-            . Ceiling and tax-slab rules need a reference, so they cannot run; unless an arithmetic or duplicate rule fires, the line is carried at its billed value.
-          </div>
+            , so ceiling and tax checks do not apply. The line is kept at its billed value unless an arithmetic or
+            duplicate check fires.
+          </p>
         )}
-      </Section>
+        <p className="text-[11px] text-fg-3">
+          {item.bbox ? (
+            <>
+              Page <span className="num">{item.page_number}</span>, line <span className="num">{padLine(item.line_number)}</span>
+            </>
+          ) : (
+            "No region on the page"
+          )}
+        </p>
+      </Column>
 
-      <Section title="Deterministic proof">
+      <Column title="Price & Tax Math">
+        <div className="divide-y divide-white/[0.05]">
+          <Row label="Quantity × rate">
+            {formatQuantity(item.quantity)} × {formatMoney(item.unit_price, currency)}
+          </Row>
+          {reference && (
+            <Row label={`Ceiling / ${(item.unit_of_measure ?? reference.unit_of_measure).toLowerCase()}`} emphasis={row.rateAboveCeiling ? "text-critical" : undefined}>
+              {formatMoney(row.ceiling, currency)}
+            </Row>
+          )}
+          <Row label="Tax billed">
+            {item.tax_rate_applied != null ? (
+              <>
+                {formatPercent(item.tax_rate_applied)}
+                <span className="text-fg-3"> · {formatMoney(item.tax_amount, currency)}</span>
+              </>
+            ) : (
+              formatMoney(item.tax_amount, currency)
+            )}
+          </Row>
+          {reference && <Row label="Scheduled tax">{formatPercent(reference.expected_tax_rate)}</Row>}
+        </div>
         {verdict ? (
-          <MathProof
-            billed={verdict.billed_line_total}
-            fair={verdict.fair_line_total}
-            delta={verdict.overcharge_delta}
-            currency={currency}
-            billedLabel="Billed line total"
-          />
-        ) : (
-          <div className="text-[12px] text-zinc-500">No verdict recorded for this line.</div>
-        )}
-        {verdict && verdict.rule_codes.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {verdict.rule_codes.map((code) => (
-              <span key={code} className="num rounded-sm border border-line px-1.5 text-[10.5px] text-zinc-400">
-                {code}
-              </span>
-            ))}
+          <div className="divide-y divide-white/[0.05] border-t border-line-subtle pt-1">
+            <Row label="Billed">{formatMoney(verdict.billed_line_total, currency)}</Row>
+            <Row label="Fair value">{formatMoney(verdict.fair_line_total, currency)}</Row>
+            <Row label="Overcharge" emphasis={over ? "text-critical font-medium" : "text-verified"}>
+              {over ? formatMoney(delta, currency, { signed: true }) : formatMoney("0.00", currency)}
+            </Row>
           </div>
+        ) : (
+          <p className="text-[12px] text-fg-3">No verdict recorded for this line.</p>
         )}
-      </Section>
+      </Column>
 
-      <Section title={`Rule findings · ${row.findings.length}`} className="xl:col-span-3">
+      <Column title="Findings & Authority">
         {row.findings.length > 0 ? (
-          <ul className="space-y-2">
-            {row.findings.map((finding, index) => (
-              <FindingCard key={finding.id ?? `${finding.rule_code}-${index}`} finding={finding} currency={currency} />
-            ))}
-          </ul>
+          <FindingList findings={row.findings} currency={currency} />
         ) : (
-          <div className="rounded border border-line px-2.5 py-2 text-[12px] text-zinc-500">
-            {row.status === "VERIFIED"
-              ? "No rule fired: arithmetic, ceiling, tax-slab, unbundling, duplicate and duration checks all reconcile, so fair value equals the billed total."
-              : "No rule fired for this line."}
+          <div className="flex flex-col gap-1">
+            <span className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
+              <span className={cn("size-1.5 rounded-full", verdictTone(row.status).dot)} />
+              {row.status === "VERIFIED" ? "Charge is fair" : "No issues found"}
+            </span>
+            <p className="text-[12px] leading-relaxed text-fg-2">
+              {row.status === "VERIFIED"
+                ? "Price, tax, quantity and duplicate checks all reconcile, so the fair value equals the billed amount."
+                : "No check fired for this line."}
+            </p>
           </div>
         )}
-      </Section>
-    </div>
+        {reference && (
+          <p className="text-[11px] text-fg-3">
+            Rate authority: <span className="text-fg-2">{sourceLabel(reference.regulatory_source)}</span>
+          </p>
+        )}
+      </Column>
+    </>
   );
 }
 
 function FindingProof({ finding, currency }: { finding: RuleFindingOut; currency: string }) {
+  const over = isPositive(finding.overcharge_delta);
   return (
-    <div className="grid gap-4 p-3 xl:grid-cols-3">
-      <Section title="Document-level finding" className="xl:col-span-2">
-        <ul>
-          <FindingCard finding={finding} currency={currency} />
-        </ul>
-      </Section>
-      <Section title="Deterministic proof">
-        <MathProof
-          billed={finding.billed_amount}
-          fair={finding.fair_amount}
-          delta={finding.overcharge_delta}
-          currency={currency}
-          billedLabel="Billed amount"
-          fairLabel="Fair amount"
-        />
-      </Section>
-    </div>
+    <>
+      <Column title="Scope">
+        <p className="text-[12px] leading-relaxed text-fg-2">
+          This finding concerns the bill as a whole (for example its grand total), not a single line, so there is no
+          region to highlight on the page.
+        </p>
+      </Column>
+      <Column title="Price & Tax Math">
+        <div className="divide-y divide-white/[0.05]">
+          <Row label="Billed">{formatMoney(finding.billed_amount, currency)}</Row>
+          <Row label="Fair amount">{formatMoney(finding.fair_amount, currency)}</Row>
+          <Row label="Overcharge" emphasis={over ? "text-critical font-medium" : "text-verified"}>
+            {formatMoney(finding.overcharge_delta, currency, { signed: over })}
+          </Row>
+        </div>
+      </Column>
+      <Column title="Findings & Authority">
+        <FindingList findings={[finding]} currency={currency} />
+      </Column>
+    </>
   );
 }
 
-export function LineForensicDrawer({ subject, currency, open, onToggleOpen, onClear, fill = false }: LineForensicDrawerProps) {
-  const title =
-    subject?.kind === "row"
-      ? `Line ${padLine(subject.row.lineNumber)} · Page ${subject.row.pageNumber}`
-      : subject?.kind === "finding"
-        ? humanizeCode(subject.finding.rule_code)
-        : "No selection";
+export function LineForensicDrawer({ subject, currency, open, onToggleOpen, onClear, onStep }: LineForensicDrawerProps) {
+  const title = (() => {
+    if (subject?.kind === "row") {
+      const { row } = subject;
+      const first = row.findings[0];
+      return `Line #${padLine(row.lineNumber)} · ${first ? ruleLabel(first.rule_code) : verdictTone(row.status).label}`;
+    }
+    if (subject?.kind === "finding") return `Whole bill · ${ruleLabel(subject.finding.rule_code)}`;
+    return "Line details";
+  })();
+
+  const iconButton =
+    "flex size-6 items-center justify-center rounded text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent";
 
   return (
     <section
       className={cn(
-        "flex min-h-0 shrink-0 flex-col border-t border-line bg-panel",
-        fill ? "h-full flex-1 border-t-0" : open ? "h-[clamp(220px,38%,360px)]" : "h-9",
+        "flex min-h-0 shrink-0 flex-col border-t border-white/[0.09] bg-surface",
+        open ? "h-[clamp(220px,40%,360px)]" : "h-9",
       )}
-      aria-label="Forensic proof"
+      aria-label="Line details"
     >
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3">
-        <FileSearch size={13} className="text-zinc-500" />
-        <span className="text-[10.5px] font-medium tracking-[0.12em] text-zinc-500">FORENSIC PROOF</span>
-        <span className="h-3.5 w-px bg-line" />
-        <span className="num truncate text-[12px] text-zinc-200">{title}</span>
-        {subject?.kind === "row" && <VerdictPill status={subject.row.status} />}
-        {subject?.kind === "finding" && <SeverityPill severity={subject.finding.severity} />}
-        <div className="ml-auto flex items-center gap-0.5">
-          {subject && (
-            <button
-              type="button"
-              onClick={onClear}
-              className="rounded p-1 text-zinc-500 hover:bg-hover hover:text-zinc-200"
-              aria-label="Clear selection"
-              title="Clear selection (Esc)"
-            >
-              <X size={13} />
-            </button>
+      <header className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] px-4">
+        <span className="min-w-0 truncate text-[13px] font-medium text-fg">{title}</span>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {subject?.kind === "row" && (
+            <>
+              <button type="button" onClick={() => onStep(-1)} className={iconButton} aria-label="Previous line" title="Previous line (↑)">
+                <ChevronLeft size={14} />
+              </button>
+              <button type="button" onClick={() => onStep(1)} className={iconButton} aria-label="Next line" title="Next line (↓)">
+                <ChevronRight size={14} />
+              </button>
+              <span className="mx-1 h-4 w-px bg-white/[0.08]" aria-hidden="true" />
+            </>
           )}
-          {!fill && (
-            <button
-              type="button"
-              onClick={onToggleOpen}
-              className="rounded p-1 text-zinc-500 hover:bg-hover hover:text-zinc-200"
-              aria-label={open ? "Collapse proof panel" : "Expand proof panel"}
-              aria-expanded={open}
-            >
-              {open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+          <button
+            type="button"
+            onClick={onToggleOpen}
+            className={iconButton}
+            aria-label={open ? "Collapse details" : "Expand details"}
+            aria-expanded={open}
+          >
+            {open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+          </button>
+          {subject && (
+            <button type="button" onClick={onClear} className={iconButton} aria-label="Close details" title="Close (Esc)">
+              <X size={14} />
             </button>
           )}
         </div>
       </header>
-      {(open || fill) && (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {subject?.kind === "row" && <RowProof row={subject.row} currency={currency} />}
-          {subject?.kind === "finding" && <FindingProof finding={subject.finding} currency={currency} />}
-          {!subject && (
-            <div className="flex h-full min-h-24 items-center justify-center px-6 text-center text-[12px] text-zinc-600">
-              Select a ledger row or a bounding box to inspect its deterministic proof.
+
+      {open && (
+        <div className="@container min-h-0 flex-1 overflow-y-auto">
+          {subject ? (
+            <div className="grid grid-cols-1 divide-y divide-white/[0.06] @[600px]:grid-cols-3 @[600px]:divide-x @[600px]:divide-y-0">
+              {subject.kind === "row" ? (
+                <RowProof row={subject.row} currency={currency} />
+              ) : (
+                <FindingProof finding={subject.finding} currency={currency} />
+              )}
+            </div>
+          ) : (
+            <div className="flex h-full min-h-24 items-center justify-center px-6 text-center text-[12px] text-fg-3">
+              Select a line on the bill or in the ledger to see how it was checked.
             </div>
           )}
         </div>

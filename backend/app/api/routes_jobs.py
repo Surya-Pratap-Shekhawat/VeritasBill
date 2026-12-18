@@ -7,14 +7,17 @@ follow progress on `GET /{job_id}/events` and fetch the report when it completes
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import re
 import time
+import unicodedata
 import uuid
 from collections.abc import AsyncIterator
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Any, Final, Protocol
 
 from fastapi import (
@@ -28,6 +31,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, StreamingResponse
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -71,7 +75,15 @@ ACTIVE_OR_DONE: Final = (
     JobStatus.PROCESSING.value,
     JobStatus.COMPLETED.value,
 )
+RETRY_STALE_AFTER: Final = timedelta(minutes=5)
+MAX_PAGE_NUMBER: Final = 10_000
+STORED_NAME_MAX: Final = 120
+DISPLAY_NAME_MAX: Final = 255
 _UNSAFE_FILENAME_CHARS: Final = re.compile(r"[^A-Za-z0-9._-]+")
+_DISPLAY_UNSAFE_CHARS: Final = re.compile(
+    r'[\x00-\x1f\x7f-\x9f"<>|*?:\\/\u200b-\u200f\u2028\u2029\ufeff]'
+)
+QUEUE_UNAVAILABLE: Final = "The background job queue is unavailable. Please try again shortly."
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
@@ -98,10 +110,40 @@ def upload_dir() -> Path:
     return path
 
 
+def _basename(name: str | None) -> str:
+    """The last path component under both POSIX and Windows rules ("..\\..\\x.pdf" -> x.pdf)."""
+    raw = (name or "").replace("\x00", "")
+    return PureWindowsPath(PurePosixPath(raw).name).name
+
+
 def safe_filename(name: str | None) -> str:
-    base = Path(name or "document").name
-    cleaned = _UNSAFE_FILENAME_CHARS.sub("_", base).strip("._") or "document"
-    return cleaned[-120:]
+    """An ASCII-only name for the stored file: no traversal, quotes or control characters,
+    at most 120 characters, keeping a short extension."""
+    base = unicodedata.normalize("NFKD", _basename(name))
+    base = base.encode("ascii", "ignore").decode("ascii")
+    stem, dot, suffix = base.rpartition(".")
+    if not dot or not re.fullmatch(r"[A-Za-z0-9]{1,8}", suffix):
+        stem, suffix = base, ""
+    stem = _UNSAFE_FILENAME_CHARS.sub("_", stem).strip("._") or "document"
+    suffix = suffix.lower()
+    keep = STORED_NAME_MAX - (len(suffix) + 1 if suffix else 0)
+    return f"{stem[:keep].rstrip('._') or 'document'}{'.' + suffix if suffix else ''}"
+
+
+def display_filename(name: str | None, fallback: str = "document") -> str:
+    """The user's file name for display and Content-Disposition: Unicode kept, path parts,
+    quotes and control characters removed, at most 255 characters keeping the extension."""
+    base = unicodedata.normalize("NFC", _basename(name))
+    base = re.sub(r"\s+", " ", _DISPLAY_UNSAFE_CHARS.sub("", base)).strip(" .")
+    if not base:
+        return fallback
+    if len(base) > DISPLAY_NAME_MAX:
+        stem, dot, suffix = base.rpartition(".")
+        if dot and 0 < len(suffix) <= 8:
+            base = f"{stem[: DISPLAY_NAME_MAX - len(suffix) - 1]}.{suffix}"
+        else:
+            base = base[:DISPLAY_NAME_MAX]
+    return base
 
 
 async def _get_job_or_404(db: AsyncSession, job_id: uuid.UUID) -> AuditJob:
@@ -136,16 +178,23 @@ async def _save_upload(file: UploadFile, destination: Path) -> tuple[str, int, b
     return hasher.hexdigest(), size, head
 
 
-async def _enqueue_or_fail(db: AsyncSession, queue: JobQueue, job: AuditJob) -> None:
-    """Queue `process_audit_job`; if Redis refuses, record the job as FAILED and answer 503."""
+async def _enqueue_or_fail(
+    db: AsyncSession, queue: JobQueue, job: AuditJob, *, attempt: str | None = None
+) -> None:
+    """Queue `process_audit_job`; if Redis refuses, record the job as FAILED and answer 503.
+
+    ARQ ignores a job id it has already seen (its result is kept for a while), so a retry
+    passes a fresh `attempt` suffix to be queued again.
+    """
+    arq_id = f"audit:{job.id}" if attempt is None else f"audit:{job.id}:retry:{attempt}"
     try:
-        await queue.enqueue_job("process_audit_job", str(job.id), _job_id=f"audit:{job.id}")
+        await queue.enqueue_job("process_audit_job", str(job.id), _job_id=arq_id)
     except (RedisError, OSError) as exc:
         logger.exception("could not enqueue job %s", job.id)
         job.status, job.current_stage = JobStatus.FAILED.value, "FAILED"
-        job.error_message = f"could not enqueue the job: {exc}"[:1000]
+        job.error_message = QUEUE_UNAVAILABLE
         await db.commit()
-        raise HTTPException(status_code=503, detail="job queue is unavailable") from exc
+        raise HTTPException(status_code=503, detail=QUEUE_UNAVAILABLE) from exc
 
 
 async def _load_report(db: AsyncSession, job_id: uuid.UUID) -> AuditReportResponse:
@@ -195,19 +244,23 @@ async def upload_job(
         finally:
             await file.close()
         if size == 0:
-            raise HTTPException(status_code=400, detail="the uploaded file is empty")
+            raise HTTPException(status_code=400, detail="The uploaded file is empty.")
         if sniff_mime(head) is None:
             raise HTTPException(
                 status_code=400,
-                detail="unsupported or invalid file: expected a PDF, PNG, JPEG or WEBP document",
+                detail=(
+                    "Unsupported file type. Please upload a PDF, PNG, JPEG or WEBP copy of "
+                    "the bill."
+                ),
             )
         try:
             await asyncio.to_thread(inspect_document, incoming)
         except DocumentError as exc:
-            shown = safe_filename(file.filename)
+            shown = display_filename(file.filename)
             raise HTTPException(
                 status_code=400, detail=str(exc).replace(incoming.name, shown)
             ) from exc
+        currency_code = currency.upper()
 
         if not force:
             # After processing, `admission_days` holds the effective stay (the caller's value,
@@ -223,6 +276,7 @@ async def upload_job(
                 .where(
                     AuditJob.file_sha256 == sha256,
                     same_stay,
+                    AuditJob.currency == currency_code,
                     AuditJob.status.in_(ACTIVE_OR_DONE),
                 )
                 .order_by(AuditJob.created_at.desc())
@@ -244,9 +298,9 @@ async def upload_job(
         job = AuditJob(
             id=job_id,
             file_sha256=sha256,
-            filename=(file.filename or final_path.name)[:255],
+            filename=display_filename(file.filename, final_path.name),
             file_path=str(final_path),
-            currency=currency.upper(),
+            currency=currency_code,
             admission_days=admission_days,
             status=JobStatus.QUEUED.value,
             current_stage="QUEUED",
@@ -364,6 +418,56 @@ async def get_dispute_letter(
     )
 
 
+@router.post(
+    "/{job_id}/retry",
+    response_model=JobUploadResponse,
+    status_code=202,
+    responses={
+        404: {"description": "no such job"},
+        409: {"description": "the job completed, or is still running"},
+        410: {"description": "the stored document is gone; upload it again"},
+        503: {"description": "job queue unavailable"},
+    },
+)
+async def retry_job(
+    job_id: uuid.UUID,
+    db: DbSession,
+    queue: Annotated[JobQueue, Depends(get_job_queue)],
+) -> JobUploadResponse:
+    """Re-run a FAILED job, or one stuck QUEUED/PROCESSING for over 5 minutes (a worker
+    that died or was never started), from the stored document."""
+    job = await _get_job_or_404(db, job_id)
+    if job.status == JobStatus.COMPLETED.value:
+        raise HTTPException(
+            status_code=409,
+            detail="This audit already completed. Upload the bill again to run a new audit.",
+        )
+    if job.status in (JobStatus.QUEUED.value, JobStatus.PROCESSING.value):
+        updated = job.updated_at
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=UTC)
+        if datetime.now(UTC) - updated < RETRY_STALE_AFTER:
+            raise HTTPException(
+                status_code=409,
+                detail="This audit is still running. Please wait for it to finish.",
+            )
+    if not Path(job.file_path).is_file():
+        raise HTTPException(
+            status_code=410,
+            detail="The original document is no longer stored. Please upload it again.",
+        )
+    job.status, job.current_stage, job.error_message = JobStatus.QUEUED.value, "QUEUED", None
+    await db.commit()
+    await _enqueue_or_fail(db, queue, job, attempt=uuid.uuid4().hex[:12])
+    return JobUploadResponse(
+        job_id=job.id,
+        status=JobStatus.QUEUED,
+        cached=False,
+        file_sha256=job.file_sha256,
+        filename=job.filename,
+    )
+
+
 # --------------------------------------------------------------------------------------
 # Live progress (Server-Sent Events)
 # --------------------------------------------------------------------------------------
@@ -427,10 +531,13 @@ async def _event_stream(request: Request, job_id: uuid.UUID) -> AsyncIterator[st
                 yield ": keepalive\n\n"
                 last_sent = time.monotonic()
     finally:
-        try:
+        # Runs on normal exit, client disconnect and cancellation alike. Each step is
+        # independent, so a failed unsubscribe never leaks the connection.
+        with contextlib.suppress(Exception):
             await pubsub.unsubscribe()
+        with contextlib.suppress(Exception):
             await pubsub.aclose()
-        finally:
+        with contextlib.suppress(Exception):
             await redis.aclose()
 
 
@@ -455,7 +562,11 @@ async def stream_events(job_id: uuid.UUID, request: Request, db: DbSession) -> S
     response_class=Response,
     responses={200: {"content": {"image/png": {}}}},
 )
-async def get_page_image(job_id: uuid.UUID, page_number: int, db: DbSession) -> Response:
+async def get_page_image(
+    job_id: uuid.UUID,
+    page_number: Annotated[int, PathParam(ge=1, le=MAX_PAGE_NUMBER)],
+    db: DbSession,
+) -> Response:
     job = await _get_job_or_404(db, job_id)
     if not Path(job.file_path).is_file():
         raise HTTPException(status_code=404, detail="the stored document is missing")
@@ -489,7 +600,11 @@ async def delete_job(job_id: uuid.UUID, db: DbSession) -> Response:
     path = Path(job.file_path)
     await db.execute(delete(AuditJob).where(AuditJob.id == job_id))  # FKs cascade
     await db.commit()
-    upload_root = upload_dir()
-    if path.is_file() and path.resolve().is_relative_to(upload_root):
-        path.unlink(missing_ok=True)
+    # Only ever delete inside the upload folder, whatever the stored path says.
+    try:
+        target = path.resolve()
+        if target.is_relative_to(upload_dir().resolve()) and target.is_file():
+            target.unlink(missing_ok=True)
+    except (OSError, ValueError, RuntimeError):
+        logger.warning("could not remove the stored document of job %s", job_id)
     return Response(status_code=204)
