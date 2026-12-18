@@ -1,6 +1,6 @@
 "use client";
 
-import { LoaderCircle, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, LoaderCircle, RotateCcw, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -79,6 +79,23 @@ function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
+function readLocationState(): { mode: WorkspaceMode; jobId: string | null } {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    mode: params.get("view") === "reference" ? "reference" : "audit",
+    jobId: params.get("case") || null,
+  };
+}
+
+function buildUrl(nextMode: WorkspaceMode, nextJobId: string | null): string {
+  const url = new URL(window.location.href);
+  if (nextJobId) url.searchParams.set("case", nextJobId);
+  else url.searchParams.delete("case");
+  if (nextMode === "reference") url.searchParams.set("view", "reference");
+  else url.searchParams.delete("view");
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 export default function WorkstationPage() {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
 
@@ -124,16 +141,29 @@ export default function WorkstationPage() {
   // ----------------------------------------------------------------------- bootstrap
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const fromUrl = params.get("case");
-    if (fromUrl) setActiveJobId(fromUrl);
-    if (params.get("view") === "reference") setMode("reference");
+    const initial = readLocationState();
+    if (initial.jobId) setActiveJobId(initial.jobId);
+    if (initial.mode === "reference") setMode("reference");
     const stored = Number.parseFloat(window.localStorage.getItem(SPLIT_STORAGE_KEY) ?? "");
     if (Number.isFinite(stored)) {
       splitValueRef.current = clampSplit(stored);
       setSplit(splitValueRef.current);
     }
     if (!window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen(false);
+  }, []);
+
+  // Browser Back / Forward sync without full page reloads.
+  useEffect(() => {
+    const onPopState = () => {
+      const next = readLocationState();
+      setPaletteOpen(false);
+      setHelpOpen(false);
+      setMode(next.mode);
+      setActiveJobId(next.jobId);
+      if (!window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen(false);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
   // Shrinking a desktop window below the breakpoint turns the sidebar into an overlay: close it.
@@ -162,21 +192,22 @@ export default function WorkstationPage() {
     };
   }, [checkHealth]);
 
-  // Deep link: ?case=<job id>&view=reference
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    if (activeJobId) url.searchParams.set("case", activeJobId);
-    else url.searchParams.delete("case");
-    if (mode === "reference") url.searchParams.set("view", "reference");
-    else url.searchParams.delete("view");
-    window.history.replaceState(null, "", url);
-  }, [activeJobId, mode]);
-
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  const commitUrl = useCallback(
+    (nextMode: WorkspaceMode, nextJobId: string | null, kind: "push" | "replace" = "push") => {
+      const next = buildUrl(nextMode, nextJobId);
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (next === current) return;
+      if (kind === "push") window.history.pushState(null, "", next);
+      else window.history.replaceState(null, "", next);
+    },
+    [],
+  );
 
   // ----------------------------------------------------------------------- history
 
@@ -282,6 +313,11 @@ export default function WorkstationPage() {
   const selectedRowId = selection?.kind === "row" ? selection.id : null;
   const selectedFindingIndex = selection?.kind === "finding" ? selection.index : null;
 
+  const activeJobSummary = useMemo(
+    () => (activeJobId ? jobs.find((job) => job.job_id === activeJobId) ?? null : null),
+    [jobs, activeJobId],
+  );
+
   const drawerSubject = useMemo<DrawerSubject>(() => {
     if (selection?.kind === "row") {
       const row = rows.find((candidate) => candidate.id === selection.id);
@@ -330,21 +366,40 @@ export default function WorkstationPage() {
     [totalPages],
   );
 
+  const goHome = useCallback(
+    (replace = false) => {
+      setPaletteOpen(false);
+      setMode("audit");
+      setActiveJobId(null);
+      commitUrl("audit", null, replace ? "replace" : "push");
+      if (!window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen(false);
+    },
+    [commitUrl],
+  );
+
+  const startNewAudit = useCallback(() => goHome(false), [goHome]);
+
+  const changeMode = useCallback(
+    (nextMode: WorkspaceMode) => {
+      setMode(nextMode);
+      commitUrl(nextMode, activeJobId, "push");
+    },
+    [activeJobId, commitUrl],
+  );
+
   const openCase = useCallback(
     (jobId: string) => {
       setMode("audit");
-      if (jobId === activeJobId) setReloadToken((token) => token + 1);
-      else setActiveJobId(jobId);
+      if (jobId === activeJobId) {
+        if (mode === "audit") setReloadToken((token) => token + 1);
+      } else {
+        setActiveJobId(jobId);
+      }
+      commitUrl("audit", jobId, "push");
       if (!window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen(false);
     },
-    [activeJobId],
+    [activeJobId, mode, commitUrl],
   );
-
-  const startNewAudit = useCallback(() => {
-    setPaletteOpen(false);
-    setMode("audit");
-    setActiveJobId(null);
-  }, []);
 
   const handleUploaded = useCallback(
     (response: JobUploadResponse) => {
@@ -394,28 +449,31 @@ export default function WorkstationPage() {
             ? "This audit no longer exists. Upload the bill again to re-run it."
             : "The original file is no longer stored. Upload the bill again to re-run it.",
         );
-        startNewAudit();
+        goHome(true);
       } else {
         setNotice(`Retry failed: ${messageOf(error, "unexpected error")}`);
       }
     } finally {
       setRetrying(false);
     }
-  }, [report, openCase, refreshJobs, startNewAudit]);
+  }, [report, openCase, refreshJobs, goHome]);
 
   const handleDelete = useCallback(
     async (jobId: string) => {
       try {
         await deleteJob(jobId);
         setNotice(`Audit ${shortId(jobId)} deleted.`);
-        if (jobId === activeJobId) setActiveJobId(null);
+        if (jobId === activeJobId) {
+          setActiveJobId(null);
+          commitUrl(mode, null, "replace");
+        }
       } catch (error) {
         setNotice(`Delete failed: ${messageOf(error, "unexpected error")}`);
       } finally {
         void refreshJobs(true);
       }
     },
-    [activeJobId, refreshJobs],
+    [activeJobId, mode, commitUrl, refreshJobs],
   );
 
   // ----------------------------------------------------------------------- keyboard
@@ -641,6 +699,49 @@ export default function WorkstationPage() {
     );
   };
 
+  const renderCaseHeader = () => {
+    const title = report
+      ? report.vendor_name
+        ? displayName(report.vendor_name)
+        : report.filename
+      : activeJobSummary
+        ? activeJobSummary.vendor_name
+          ? displayName(activeJobSummary.vendor_name)
+          : activeJobSummary.filename
+        : "Audit";
+    const rawFilename = report?.vendor_name
+      ? report.filename
+      : activeJobSummary?.vendor_name
+        ? activeJobSummary.filename
+        : null;
+    const secondaryFilename = rawFilename && rawFilename !== title ? rawFilename : null;
+
+    return (
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line-subtle bg-chrome px-4">
+        <button
+          type="button"
+          onClick={startNewAudit}
+          className="-ml-1.5 flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 text-[12px] text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+          title="Back to Home (U)"
+        >
+          <ArrowLeft size={13} />
+          <span>Home</span>
+        </button>
+        <span className="shrink-0 text-[12px] text-fg-4" aria-hidden="true">
+          /
+        </span>
+        <span className="min-w-0 truncate text-[12.5px] font-medium text-fg" title={title}>
+          {title}
+        </span>
+        {secondaryFilename && (
+          <span className="hidden min-w-0 truncate text-[12px] text-fg-3 sm:inline" title={secondaryFilename}>
+            {secondaryFilename}
+          </span>
+        )}
+      </div>
+    );
+  };
+
   const renderMain = () => {
     if (mode === "reference") return <ReferenceScheduleView />;
 
@@ -652,9 +753,10 @@ export default function WorkstationPage() {
       );
     }
 
+    let body;
     if (!report) {
       if (reportError) {
-        return (
+        body = (
           <div className="h-full overflow-y-auto px-6">
             <div className="mx-auto mt-16 w-full max-w-[440px] rounded-lg border border-line bg-surface p-4">
               <h2 className="text-[13px] font-medium text-fg">Audit unavailable</h2>
@@ -678,50 +780,55 @@ export default function WorkstationPage() {
             </div>
           </div>
         );
+      } else {
+        body = (
+          <div className="flex h-full items-center justify-center gap-2 text-[12px] text-fg-3">
+            <LoaderCircle size={14} className="animate-spin" /> Loading audit…
+          </div>
+        );
       }
-      return (
-        <div className="flex h-full items-center justify-center gap-2 text-[12px] text-fg-3">
-          <LoaderCircle size={14} className="animate-spin" /> Loading audit…
-        </div>
-      );
-    }
-
-    if (report.status !== "COMPLETED") {
+    } else if (report.status !== "COMPLETED") {
       const status = live?.status ?? report.status;
       const stage = live?.current_stage ?? report.current_stage;
-      return (
-        <PipelineTelemetry
-          title={report.vendor_name ? displayName(report.vendor_name) : report.filename}
-          status={status}
-          stage={stage}
-          progress={live?.progress_pct ?? STAGE_PROGRESS[report.current_stage] ?? 0}
-          lastActiveStage={lastActiveStage}
-          errorMessage={live?.error_message ?? report.error_message ?? reportError}
-          startedAt={report.created_at}
-          finishedAt={isTerminal(status) ? (live?.emitted_at ?? report.updated_at) : null}
-          transport={transport}
-          log={log}
-          retrying={retrying}
-          onRetry={() => void retryActive()}
-          onBack={startNewAudit}
-          onDelete={() => void handleDelete(report.job_id)}
-        />
+      body = (
+        <div className="h-full min-h-0 flex-1 overflow-y-auto">
+          <PipelineTelemetry
+            title={report.vendor_name ? displayName(report.vendor_name) : report.filename}
+            status={status}
+            stage={stage}
+            progress={live?.progress_pct ?? STAGE_PROGRESS[report.current_stage] ?? 0}
+            lastActiveStage={lastActiveStage}
+            errorMessage={live?.error_message ?? report.error_message ?? reportError}
+            startedAt={report.created_at}
+            finishedAt={isTerminal(status) ? (live?.emitted_at ?? report.updated_at) : null}
+            transport={transport}
+            log={log}
+            retrying={retrying}
+            onRetry={() => void retryActive()}
+            onBack={startNewAudit}
+            onDelete={() => void handleDelete(report.job_id)}
+          />
+        </div>
       );
+    } else {
+      body = renderWorkstation(report);
     }
 
-    return renderWorkstation(report);
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {renderCaseHeader()}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
+      </div>
+    );
   };
-
-  const breadcrumb =
-    mode === "audit" && activeJobId && report ? displayName(report.vendor_name ?? report.filename) : null;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-fg">
       <TopCommandBar
         mode={mode}
-        onModeChange={setMode}
+        onModeChange={changeMode}
+        onGoHome={startNewAudit}
         onOpenPalette={() => setPaletteOpen(true)}
-        breadcrumb={breadcrumb}
         showNewAudit={mode === "reference" || activeJobId !== null}
         onNewAudit={startNewAudit}
         sidebarOpen={sidebarOpen}
@@ -736,7 +843,9 @@ export default function WorkstationPage() {
           loading={jobsLoading}
           error={jobsError}
           activeJobId={mode === "audit" ? activeJobId : null}
+          isHomeActive={mode === "audit" && activeJobId === null}
           open={sidebarOpen}
+          onHome={startNewAudit}
           onSelect={openCase}
           onDelete={handleDelete}
           onRefresh={() => void refreshJobs()}
@@ -775,7 +884,7 @@ export default function WorkstationPage() {
           mode={mode}
           onOpenCase={openCase}
           onLaunchSample={launchSample}
-          onModeChange={setMode}
+          onModeChange={changeMode}
           onNewAudit={startNewAudit}
         />
       )}

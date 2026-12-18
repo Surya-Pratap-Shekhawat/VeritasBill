@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
+import { FileText, Home, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { displayName, formatMoney, formatMoneyWhole, formatRelativeTime, isPositive } from "@/lib/format";
@@ -12,7 +12,9 @@ interface CaseSidebarProps {
   loading: boolean;
   error: string | null;
   activeJobId: string | null;
+  isHomeActive: boolean;
   open: boolean;
+  onHome: () => void;
   onSelect: (jobId: string) => void;
   onDelete: (jobId: string) => Promise<void>;
   onRefresh: () => void;
@@ -49,7 +51,9 @@ export function CaseSidebar({
   loading,
   error,
   activeJobId,
+  isHomeActive,
   open,
+  onHome,
   onSelect,
   onDelete,
   onRefresh,
@@ -83,6 +87,24 @@ export function CaseSidebar({
       )}
       aria-label="History"
     >
+      <div className="relative shrink-0 border-b border-white/[0.06] p-1.5">
+        {isHomeActive && (
+          <span className="absolute inset-y-0 left-0 w-0.5 bg-fg" aria-hidden="true" />
+        )}
+        <button
+          type="button"
+          onClick={onHome}
+          aria-current={isHomeActive ? "page" : undefined}
+          className={cn(
+            "flex h-8 w-full items-center gap-2 rounded px-1.5 text-[12.5px] font-medium transition-colors",
+            isHomeActive ? "bg-hover text-fg" : "text-fg-2 hover:bg-hover hover:text-fg",
+          )}
+        >
+          <Home size={14} className={cn("shrink-0", isHomeActive ? "text-fg" : "text-fg-3")} />
+          <span>Home</span>
+        </button>
+      </div>
+
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
         <span className="flex items-baseline gap-2">
           <span className="text-[12px] font-medium text-fg-2">History</span>

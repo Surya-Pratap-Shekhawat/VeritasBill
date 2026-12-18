@@ -16,9 +16,9 @@ export const WORKSPACE_MODES: ReadonlyArray<readonly [WorkspaceMode, string]> = 
 interface TopCommandBarProps {
   mode: WorkspaceMode;
   onModeChange: (mode: WorkspaceMode) => void;
+  /** Returns to the Home / New Audit view from anywhere. */
+  onGoHome: () => void;
   onOpenPalette: () => void;
-  /** Vendor or filename of the open audit, shown as a breadcrumb. */
-  breadcrumb: string | null;
   /** Hidden on the New Audit screen itself, where it would point at the current page. */
   showNewAudit: boolean;
   onNewAudit: () => void;
@@ -42,8 +42,8 @@ function VeritasMark() {
 export function TopCommandBar({
   mode,
   onModeChange,
+  onGoHome,
   onOpenPalette,
-  breadcrumb,
   showNewAudit,
   onNewAudit,
   sidebarOpen,
@@ -70,10 +70,16 @@ export function TopCommandBar({
         <PanelLeft size={16} />
       </button>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <button
+        type="button"
+        onClick={onGoHome}
+        className="flex shrink-0 items-center gap-2 rounded px-1 py-1 transition-opacity hover:opacity-80"
+        title="Go to Home"
+        aria-label="VeritasBill — Go to Home"
+      >
         <VeritasMark />
         <span className="hidden text-[14px] font-medium tracking-[-0.015em] text-fg sm:inline">VeritasBill</span>
-      </div>
+      </button>
 
       <span className="h-4 w-px shrink-0 bg-white/10" aria-hidden="true" />
 
@@ -86,7 +92,8 @@ export function TopCommandBar({
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => onModeChange(key)}
+              onClick={() => (key === "audit" ? onGoHome() : onModeChange(key))}
+              title={key === "audit" && showNewAudit ? "Back to Home" : undefined}
               className={cn(
                 "relative text-[13px] whitespace-nowrap transition-colors",
                 active ? "text-fg" : "text-fg-2 hover:text-fg",
@@ -99,18 +106,7 @@ export function TopCommandBar({
         })}
       </nav>
 
-      <div className="flex min-w-0 flex-1 items-center">
-        {breadcrumb && (
-          <span className="hidden min-w-0 items-center gap-2 text-[13px] lg:flex">
-            <span className="text-fg-4" aria-hidden="true">
-              /
-            </span>
-            <span className="max-w-[260px] truncate text-fg-2" title={breadcrumb}>
-              {breadcrumb}
-            </span>
-          </span>
-        )}
-      </div>
+      <div className="min-w-0 flex-1" />
 
       <button
         type="button"
