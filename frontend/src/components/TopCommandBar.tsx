@@ -29,7 +29,7 @@ interface TopCommandBarProps {
 }
 
 /** Monochrome mark: a ledger sheet with a check cut into its lines. */
-function VeritasMark() {
+function BrandMark() {
   return (
     <svg viewBox="0 0 18 18" className="size-[18px] shrink-0" aria-hidden="true">
       <rect x="1.5" y="1.5" width="15" height="15" rx="3" fill="none" stroke="#EDEDEF" strokeOpacity="0.55" />
@@ -77,7 +77,7 @@ export function TopCommandBar({
         title="Go to Home"
         aria-label="VeritasBill — Go to Home"
       >
-        <VeritasMark />
+        <BrandMark />
         <span className="hidden text-[14px] font-medium tracking-[-0.015em] text-fg sm:inline">VeritasBill</span>
       </button>
 
