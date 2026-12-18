@@ -53,4 +53,5 @@ USER veritas
 EXPOSE 8000
 
 # Default: migrate, seed (idempotent) and serve. The worker service overrides the command.
-CMD ["sh", "-c", "alembic upgrade head && python -m app.scripts.seed_reference_data && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "set -e; alembic upgrade head; python -m app.scripts.seed_reference_data; arq app.worker.tasks.WorkerSettings & exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+
